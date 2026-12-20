@@ -1,0 +1,29 @@
+sequenceDiagram
+    participant E as Employee / Simulator
+    participant API as FastAPI + LangGraph
+    participant ENG as SARS/BCEA Engine
+    participant MCP as MCP Policy Proxy
+    participant PG as Postgres 17
+    participant M as Manager (Next.js)
+    participant ERP as Mock ERP (via Chaos Proxy)
+
+    E->>API: Submit overtime dispute
+    API->>ENG: Compute statutory diff (Decimal)
+    ENG-->>API: adjustment_delta = R3,120.00
+    API->>MCP: create_payroll_adjustment(delta=3120, token=None)
+    MCP-->>API: HITL_REQUIRED (no write executed)
+    API->>PG: interrupt() -> save AsyncPostgresSaver checkpoint
+    Note over API,ENG: 18 hours pass<br/>backend redeploys twice
+    M->>API: Load pending HITL queue
+    API->>PG: Fetch checkpoint + citations + diff
+    M->>API: Approve (mint Ed25519 checkpoint token)
+    API->>MCP: create_payroll_adjustment(delta=3120, token=signed, expected_ver=4)
+    MCP->>ERP: POST /adjustments (If-Match: "4")
+    ERP-->>MCP: 409 Conflict (record_version is now 5)
+    MCP-->>API: STALE_RECORD_CONFLICT
+    API->>ERP: Re-fetch version 5 & recompute diff
+    API->>PG: Invalidate old token and create fresh HITL item
+    M->>API: Re-approve version 5
+    API->>MCP: create_payroll_adjustment(signed v5 token)
+    MCP->>ERP: POST /adjustments (Idempotency-Key + If-Match: "5")
+    ERP-->>MCP: 201 Created

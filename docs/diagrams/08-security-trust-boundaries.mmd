@@ -1,0 +1,21 @@
+flowchart TB
+    subgraph TB1["TB-1: Untrusted External Zone"]
+        WA[WhatsApp / Simulator Inputs]
+        PDF[Uploaded Photos / PDFs]
+    end
+    subgraph TB2["TB-2: Probabilistic Reasoning Zone"]
+        LLM[Pydantic AI / Router / LangGraph]
+        MP[Local Metering Proxy]
+    end
+    subgraph TB3["TB-3: Deterministic Execution Zone"]
+        ENG[SARS/BCEA Pure Python Engine]
+        MCP[Stateless MCP Policy Proxy]
+        LED[Outbox & Audit Ledger]
+    end
+    subgraph TB4["TB-4: Data & System of Record"]
+        PG[(Postgres 17 + pgvector)]
+        ERP[Mock Legacy ERP]
+    end
+    TB1 -->|HMAC check + size limit + PII redaction + taint tag| TB2
+    TB2 -->|Typed request + caller token + engine_calc_id| TB3
+    TB3 -->|SQL ACL + If-Match + Idempotency-Key| TB4

@@ -1,0 +1,23 @@
+sequenceDiagram
+    participant WA as WhatsApp / Simulator
+    participant API as FastAPI Intake
+    participant PG as Postgres (dedup + outbox)
+    participant MCP as MCP Server
+    participant CH as Chaos Proxy
+    participant ERP as Mock ERP
+
+    WA->>API: POST webhook (message_id=msg_1)
+    WA->>API: POST webhook (message_id=msg_1) [dup]
+    WA->>API: POST webhook (message_id=msg_1) [dup]
+    API->>PG: INSERT webhook_dedup (UNIQUE tenant_id, message_id)
+    Note over API,PG: 1 run proceeds<br/>2 duplicates get 200 OK ack
+    MCP->>PG: INSERT idempotency_outbox (status=PENDING)
+    MCP->>CH: POST /erp/v1/adjustments (Idempotency-Key=k1)
+    CH->>ERP: Forward request
+    ERP->>PG: Commit adjustment (count=1)
+    CH-->>MCP: Inject post-commit HTTP 500
+    MCP->>CH: Retry with same Idempotency-Key=k1
+    CH->>ERP: Forward request
+    ERP->>PG: Lookup k1 -> already committed
+    ERP-->>MCP: Return original 201 payload (count stays 1)
+    MCP->>PG: Mark outbox COMMITTED

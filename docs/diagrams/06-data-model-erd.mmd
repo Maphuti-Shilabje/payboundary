@@ -1,0 +1,12 @@
+erDiagram
+    TENANTS ||--o{ EMPLOYEES : owns
+    TENANTS ||--o{ POLICY_DOCUMENTS : scopes
+    TENANTS ||--o{ DISPUTES : isolates
+    EMPLOYEES ||--o{ SHIFT_RECORDS : works
+    EMPLOYEES ||--o{ PAYSLIPS : receives
+    PAYSLIPS ||--o{ PAYROLL_ADJUSTMENTS : adjusts
+    DISPUTES ||--o{ HITL_APPROVALS : pauses
+    DISPUTES ||--o{ HR_ESCALATIONS : routes
+    DISPUTES ||--o{ METERING_EVENTS : tracks
+    POLICY_DOCUMENTS ||--o{ POLICY_CHUNKS : splits
+    IDEMPOTENCY_OUTBOX ||--o| PAYROLL_ADJUSTMENTS : commits

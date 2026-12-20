@@ -1,0 +1,20 @@
+# Local reference documents (do not commit)
+docs/reference/*.pdf
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Node / Next.js
+node_modules/
+.next/
+
+# Environment & secrets
+.env
+.env.local
+
+# OS
+.DS_Store

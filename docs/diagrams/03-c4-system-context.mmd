@@ -1,0 +1,11 @@
+flowchart TB
+    EMP[P-01 Frontline Employee] -->|Text / photos / PDFs| WA[Meta WhatsApp Cloud API]
+    EMP -->|Test disputes| PB[PayBoundary Platform]
+    WA <-->|HMAC webhooks / replies| PB
+    MGR[P-02 Payroll Manager] -->|HITL queue & sign-off| PB
+    PB -->|ESCALATE_TO_HR| HR[P-03 HR Specialist]
+    ENG[P-04 Engineer / Auditor] -->|Simulator, traces, CI gates| PB
+    PB <-->|Redacted prompts via metering proxy| LLM[Anthropic & Groq APIs]
+    PB -->|OTel spans| LF[Self-Hosted Langfuse + ClickHouse]
+    PB <-->|Optimistic-locked writes via chaos proxy| ERP[Mock Legacy Payroll ERP]
+    CI[GitHub Actions] -->|Eval + Promptfoo PR gates| PB

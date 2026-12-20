@@ -1,0 +1,12 @@
+flowchart LR
+    U[P-01 Employee / Simulator] -->|WhatsApp / Upload| I[FastAPI Intake + PII Redactor]
+    I --> R[Tiered Router + Pydantic AI + LangGraph]
+    R <-->|ACL + Effective Date| RAG[(Postgres pgvector Hybrid RAG)]
+    R -->|Pure Python| ENG[SARS & BCEA Engine]
+    R -->|Read/Write Request| MCP[Stateless MCP Policy Proxy]
+    MCP -->|"<= R2,500 & Clean"| LED[(Idempotency Ledger)]
+    MCP -->|"> R2,500 / Low Conf / Stale"| HITL[P-02 Manager Queue]
+    HITL -->|Signed Token| LED
+    MCP -.->|Tainted Write / Cross-Tenant| DENY[Hard Denial + Audit Log]
+    R -.->|CCMA / Medical / Union| HR[P-03 ESCALATE_TO_HR]
+    LED --> CHAOS[Chaos Proxy] --> ERP[Mock Legacy Payroll ERP]

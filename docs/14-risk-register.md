@@ -1,0 +1,21 @@
+# 14 — Risk Register
+
+Status: Baselined (2026-12-20)
+Owner: Maphuti
+Upstream: [00-project-brief.md](00-project-brief.md), [02-software-requirements-spec.md](02-software-requirements-spec.md)
+Updated: 2026-12-20
+
+This register tracks technical, security, privacy, cost, and schedule risks across the full-scope build.
+
+| ID | Category | Risk description | Likelihood | Impact | Mitigation | Fallback / contingency |
+|---|---|---|---|---|---|---|
+| R-01 | Schedule | Full-scope solo build (WhatsApp, 3-view Next.js UI, hybrid RAG, chaos proxy, self-hosted Langfuse, Promptfoo, 120 golden cases, 4 ablations, 7 CI gates) is aggressive for 4 weeks and can slip past Week 4. | High | High | Test-first discipline, strict vertical slice in Week 1, docs locked before coding, careful scoping of UI polish vs core invariants. | Extend delivery to 6–8 weeks in phase order rather than cutting invariants or eval gates. |
+| R-02 | Cost | Actual measured Arm 3 cost per 1,000 tickets exceeds the provisional $5.00/1k target due to per-turn input accumulation, Claude 4.7+/5.5 ~30% tokenizer overhead, 286+ tool-schema tokens, or 5-min 1.25x cache-write cold starts. | High | Medium | Measure `proxy_billed_usd` early in Week 1; shrink prompt/tool prefixes; tune routing confidence thresholds; run traffic-density sweep. | Re-baseline Gate 7b to measured steady-state Arm 3 cost + 10% margin and document the exact gap honestly. |
+| R-03 | Security | New indirect prompt-injection vector bypasses taint tagging (e.g., hidden text inside an image/PDF not wrapped as `untrusted_external`). | Medium | High | Default-deny taint posture: ALL external intake defaults to `untrusted_external`; schema sets `additionalProperties: false`; write amounts must come from persisted `engine_calc_id`. | Rotate/tighten MCP policy rules and add the bypass case to Promptfoo + Category 3 permanently. |
+| R-04 | Legal / Statutory | Misinterpreting a BCEA or SARS edge case (e.g., public-holiday floors or pre-May 2026 threshold dates) creates wrong oracle labels. | Medium | High | Doc 05 locks primary-source formulas and versioned parameter tables; 100% branch unit tests on `engine/`. | Fix table/formula in `engine/params/`, bump version, re-run full 120-case suite. |
+| R-05 | Privacy | Real personal data accidentally leaks into fixtures, logs, or external LLM requests. | Low | High | Strictly synthetic data in git/CI; Luhn/regex/name PII redactor tested in unit and integration tests; `pii_vault` encryption. | Purge leaked commit/fixture immediately, rotate keys, follow POPIA s22 breach playbook. |
+| R-06 | Integration | Meta WhatsApp Business verification delays live webhook testing during Week 2. | Medium | Medium | Start Meta app verification early in Week 1; simulator shares the identical intake endpoint. | Continue building/testing through simulator; switch on live WhatsApp webhook as soon as Meta clears. |
+| R-07 | Infrastructure | Self-hosted Langfuse + ClickHouse strains local RAM or free-tier cloud hosting. | Medium | Medium | Run Langfuse + ClickHouse in local Docker Compose; keep hosted cloud demo lean (Vercel + Fly/Railway + Neon). | Disable ClickHouse during minimal unit-test CI runs; keep full stack for `make up` and trace demos. |
+| R-08 | Evaluation | LLM-as-judge fails to reach Cohen's kappa >= 0.80 against the 50 human-graded rows. | Medium | Medium | Tight rubric with concrete examples of faithful vs superseded-2025 vs hallucinated excerpts; test stronger judge model if needed. | Expand human calibration set or tighten rubric criteria until kappa >= 0.80. |
+| R-09 | Performance | Cross-encoder reranker pushes non-HITL p95 latency over 4.5s. | Medium | Medium | Restrict reranker candidate pool (top-15 or top-20 from BM25+HNSW RRF); run lightweight local ONNX/MiniLM cross-encoder. | Cache repeated statutory query embeddings and profile slow stages in Langfuse. |
+| R-10 | Code Quality | AI coding agent introduces a subtle race condition in Postgres outbox locking, auth check, or Promptfoo assertion. | High | High | Mandatory line-by-line review checklist (Doc 11 §5), write failing SQL/security tests first, log >= 2 real caught bugs in `docs/ENGINEERING_LOG.md`. | Revert and rewrite the affected boundary manually with deterministic tests. |

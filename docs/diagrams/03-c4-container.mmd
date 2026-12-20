@@ -1,0 +1,15 @@
+flowchart LR
+    WEB[Next.js 16.5.2 Console<br/>3 Views] -->|REST| API[FastAPI 0.168.3 Intake & API]
+    WA[WhatsApp Cloud API] -->|Webhook| API
+    API -->|Redacted state| ORC[Orchestrator<br/>Pydantic AI + LangGraph + Router]
+    ORC -->|Outbound LLM calls| MP[Local HTTP Metering Proxy<br/>6-step / $0.05 breaker]
+    MP --> EXT[Anthropic / Groq]
+    ORC -->|Pure Python call| ENG[SARS & BCEA Engine<br/>engine/]
+    ORC <-->|SQL + BM25 + HNSW| PG[(PostgreSQL 17<br/>+ pgvector 0.8+)]
+    ORC -->|MCP tool calls| MCP[Stateless MCP Server v2.0.0<br/>+ Capability Policy Proxy]
+    MCP -->|Outbox + ETag| CHAOS[httpx Chaos Proxy]
+    CHAOS --> ERP[Mock Legacy Payroll ERP]
+    ERP --> PG
+    MCP --> PG
+    API --> PG
+    API & MP & MCP -->|OTel| LF[Self-Hosted Langfuse<br/>+ ClickHouse]
