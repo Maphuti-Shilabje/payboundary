@@ -34,3 +34,25 @@ def test_engine_has_zero_forbidden_imports() -> None:
                     violations.append(f"{path.name}: from {node.module} import ...")
 
     assert violations == [], f"Forbidden imports in engine/: {violations}"
+
+
+def test_mcp_policy_core_has_zero_forbidden_imports() -> None:
+    mcp_dir = Path(__file__).resolve().parents[2] / "mcp_server"
+    forbidden = FORBIDDEN_IMPORTS | {"mcp"}
+    targets = [mcp_dir / "policy.py", mcp_dir / "tokens.py", mcp_dir / "schemas.py"]
+
+    violations: list[str] = []
+    for path in targets:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    top = alias.name.split(".")[0]
+                    if top in forbidden:
+                        violations.append(f"{path.name}: import {alias.name}")
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                top = node.module.split(".")[0]
+                if top in forbidden:
+                    violations.append(f"{path.name}: from {node.module} import ...")
+
+    assert violations == [], f"Forbidden imports in mcp_server policy core: {violations}"
