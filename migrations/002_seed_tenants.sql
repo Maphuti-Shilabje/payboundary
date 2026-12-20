@@ -22,7 +22,7 @@ ON CONFLICT (tenant_id, employee_id) DO NOTHING;
 INSERT INTO shift_records (
     shift_id, tenant_id, employee_id, shift_date, day_type, hours_worked, is_overtime
 ) VALUES
-    ('SH-1001-A', 'tenant_logistics_za', 'EMP-1001', '2026-11-11', 'weekday', 6.00, TRUE),
+    ('SH-1001-A', 'tenant_logistics_za', 'EMP-1001', '2026-11-04', 'weekday', 6.00, TRUE),
     ('SH-1001-B', 'tenant_logistics_za', 'EMP-1001', '2026-11-12', 'weekday', 6.00, TRUE),
     ('SH-1001-C', 'tenant_logistics_za', 'EMP-1001', '2026-11-14', 'sunday_unscheduled', 8.00, FALSE),
     ('SH-1002-A', 'tenant_logistics_za', 'EMP-1002', '2026-11-10', 'weekday', 5.00, TRUE),
