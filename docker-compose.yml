@@ -1,0 +1,128 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-payboundary}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-payboundary}
+      POSTGRES_DB: ${POSTGRES_DB:-payboundary}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-payboundary} -d ${POSTGRES_DB:-payboundary}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  metering_proxy:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.python
+    command: ["uv", "run", "uvicorn", "metering_proxy.app:app", "--host", "0.0.0.0", "--port", "8004"]
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://payboundary:payboundary@postgres:5432/payboundary}
+    ports:
+      - "8004:8004"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.python
+    command: ["uv", "run", "uvicorn", "backend.app:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://payboundary:payboundary@postgres:5432/payboundary}
+      METERING_PROXY_URL: http://metering_proxy:8004
+      MAX_JSON_BODY_BYTES: ${MAX_JSON_BODY_BYTES:-65536}
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-10485760}
+      INTAKE_MAX_CONCURRENCY: ${INTAKE_MAX_CONCURRENCY:-20}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      metering_proxy:
+        condition: service_started
+    profiles: ["full"]
+
+  mcp_server:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.python
+    command: ["uv", "run", "uvicorn", "mcp_server.app:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://payboundary:payboundary@postgres:5432/payboundary}
+      HITL_ED25519_PUBLIC_KEY: ${HITL_ED25519_PUBLIC_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles: ["full"]
+
+  chaos_proxy:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.python
+    command: ["uv", "run", "uvicorn", "chaos_proxy.app:app", "--host", "0.0.0.0", "--port", "8002"]
+    environment:
+      CHAOS_ENDPOINTS_ENABLED: ${CHAOS_ENDPOINTS_ENABLED:-true}
+    ports:
+      - "8002:8002"
+    profiles: ["full"]
+
+  mock_erp:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.python
+    command: ["uv", "run", "uvicorn", "mock_erp.app:app", "--host", "0.0.0.0", "--port", "8003"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://payboundary:payboundary@postgres:5432/payboundary}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles: ["full"]
+
+  web:
+    image: node:22-alpine
+    working_dir: /app
+    command: ["npm", "run", "dev"]
+    ports:
+      - "3000:3000"
+    profiles: ["full"]
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: clickhouse
+    volumes:
+      - chdata:/var/lib/clickhouse
+    profiles: ["observability"]
+
+  langfuse:
+    image: langfuse/langfuse:3
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://payboundary:payboundary@postgres:5432/payboundary}
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: clickhouse
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-change-me-local}
+      SALT: ${SALT:-change-me-local}
+    ports:
+      - "3001:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_started
+    profiles: ["observability"]
+
+volumes:
+  pgdata:
+  chdata:
