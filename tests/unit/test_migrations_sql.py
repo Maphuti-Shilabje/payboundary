@@ -1,0 +1,49 @@
+from pathlib import Path
+
+MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
+
+
+def test_initial_schema_enforces_core_invariants() -> None:
+    sql = (MIGRATIONS_DIR / "001_initial_schema.sql").read_text(encoding="utf-8")
+    assert "CREATE EXTENSION IF NOT EXISTS vector;" in sql
+    assert "PRIMARY KEY (tenant_id, message_id)" in sql
+    assert "UNIQUE (tenant_id, idempotency_key)" in sql
+    assert "USING GIN (content_tsv)" in sql
+    assert "USING HNSW (embedding vector_cosine_ops)" in sql
+    assert "m = 16, ef_construction = 64" in sql
+    for table in (
+        "tenants",
+        "employees",
+        "shift_records",
+        "payslips",
+        "payroll_adjustments",
+        "webhook_dedup",
+        "idempotency_outbox",
+        "consumed_checkpoint_nonces",
+        "disputes",
+        "hitl_approvals",
+        "hr_escalations",
+        "pii_vault",
+        "policy_documents",
+        "policy_chunks",
+        "mcp_audit_log",
+        "metering_events",
+    ):
+        assert f"CREATE TABLE IF NOT EXISTS {table} " in sql
+
+
+def test_seed_contains_two_tenants_and_temporal_policies() -> None:
+    seed = (MIGRATIONS_DIR / "002_seed_tenants.sql").read_text(encoding="utf-8")
+    assert "tenant_logistics_za" in seed
+    assert "tenant_retail_za" in seed
+    assert "R350,000" in seed
+    assert "R430,000" in seed
+    assert "GN 7384" in seed
+    assert "ON CONFLICT" in seed
+
+
+def test_reconcile_query_checks_exact_one_write() -> None:
+    sql = (MIGRATIONS_DIR / "reconcile_outbox.sql").read_text(encoding="utf-8")
+    assert "idempotency_outbox" in sql
+    assert "payroll_adjustments" in sql
+    assert "HAVING COUNT(a.adjustment_id) <> 1" in sql
