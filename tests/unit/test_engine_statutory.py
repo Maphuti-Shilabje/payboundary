@@ -84,12 +84,8 @@ def test_worked_example_3_above_threshold_excluded() -> None:
 
 def test_bcea_threshold_date_switch_may_2026() -> None:
     # R22,000 base: above pre-May 2026 threshold (R21,812.37), below May 2026 (R22,466.74)
-    eligible_apr, rules_apr = evaluate_bcea_eligibility(
-        Decimal("22000.00"), date(2026, 4, 30)
-    )
-    eligible_may, rules_may = evaluate_bcea_eligibility(
-        Decimal("22000.00"), date(2026, 5, 1)
-    )
+    eligible_apr, rules_apr = evaluate_bcea_eligibility(Decimal("22000.00"), date(2026, 4, 30))
+    eligible_may, rules_may = evaluate_bcea_eligibility(Decimal("22000.00"), date(2026, 5, 1))
     assert eligible_apr is False
     assert "BCEA_S6_3_ABOVE_THRESHOLD" in rules_apr
     assert eligible_may is True
@@ -197,8 +193,8 @@ def test_rostered_vs_unscheduled_sunday_and_daily_wage_floor() -> None:
 
 
 def test_public_holiday_double_day_floor() -> None:
-    # Hourly = 100, daily = 9h (R900). Worked 4h on ordinarily-worked public holiday -> double day (R1,800)
-    # Base pay already covers 1 ordinary day (R900), so extra premium owed is max(R900, 4h*100) = R900.00
+    # Hourly=100, daily=9h (R900). 4h on ordinarily-worked public holiday -> double day (R1,800).
+    # Base pay covers 1 day (R900), so extra owed is max(R900, 4h*100) = R900.00.
     _, ph_extra, _, _ = calculate_overtime_and_premiums(
         monthly_base_salary=Decimal("19500.00"),
         ordinary_monthly_hours=Decimal("195"),
@@ -212,7 +208,7 @@ def test_public_holiday_double_day_floor() -> None:
     )
     assert ph_extra == Decimal("900.00")
 
-    # Not ordinarily worked: ordinary daily wage (R900) + actual time worked (4h * 100 = R400) = R1,300
+    # Not ordinarily worked: daily wage (R900) + actual time worked (4h*100 = R400) = R1,300.
     _, ph_unsched, _, _ = calculate_overtime_and_premiums(
         monthly_base_salary=Decimal("19500.00"),
         ordinary_monthly_hours=Decimal("195"),

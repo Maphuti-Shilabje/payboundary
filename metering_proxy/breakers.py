@@ -52,7 +52,9 @@ class CircuitBreakerStore:
         usage = self._get(run_id)
         usage.steps += 1
         usage.total_usd += billed_usd
-        usage.events.append({**event, "step_number": usage.steps, "proxy_billed_usd": str(billed_usd)})
+        usage.events.append(
+            {**event, "step_number": usage.steps, "proxy_billed_usd": str(billed_usd)}
+        )
         return usage
 
     def get_summary(self, run_id: str) -> dict:

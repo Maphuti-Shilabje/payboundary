@@ -19,7 +19,12 @@ def test_rate_math_with_cache_read_and_write() -> None:
         cache_write_tokens=2000,
         output_tokens=500,
     )
-    expected = Decimal("0.00010000") + Decimal("0.00005000") + Decimal("0.00025000") + Decimal("0.00025000")
+    expected = (
+        Decimal("0.00010000")
+        + Decimal("0.00005000")
+        + Decimal("0.00025000")
+        + Decimal("0.00025000")
+    )
     assert cost == expected
 
 
