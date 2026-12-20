@@ -27,5 +27,4 @@ make up
 ## Docs
 
 - [Documentation index](docs/README.md)
-- [Commit strategy](CONTRIBUTING.md)
 - [Delivery roadmap](docs/15-delivery-roadmap.md)

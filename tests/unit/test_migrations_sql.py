@@ -47,3 +47,21 @@ def test_reconcile_query_checks_exact_one_write() -> None:
     assert "idempotency_outbox" in sql
     assert "payroll_adjustments" in sql
     assert "HAVING COUNT(a.adjustment_id) <> 1" in sql
+
+
+def test_engine_calculations_migration_defines_binding_table() -> None:
+    sql = (MIGRATIONS_DIR / "003_engine_calculations.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS engine_calculations" in sql
+    for col in (
+        "engine_calc_id TEXT PRIMARY KEY",
+        "run_id UUID NOT NULL REFERENCES disputes (run_id)",
+        "tenant_id TEXT NOT NULL REFERENCES tenants (tenant_id)",
+        "employee_id TEXT NOT NULL",
+        "payslip_id TEXT NOT NULL",
+        "erp_record_version INTEGER NOT NULL",
+        "adjustment_delta NUMERIC(12, 2) NOT NULL",
+        "requires_hitl BOOLEAN NOT NULL",
+        "diff_payload JSONB NOT NULL",
+    ):
+        assert col in sql
+    assert "idx_engine_calculations_run_id" in sql

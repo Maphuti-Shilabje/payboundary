@@ -23,6 +23,8 @@ def main(command: str) -> None:
         if command == "migrate":
             run_sql_file(conn, MIGRATIONS_DIR / "001_initial_schema.sql")
             print("Applied 001_initial_schema.sql")
+            run_sql_file(conn, MIGRATIONS_DIR / "003_engine_calculations.sql")
+            print("Applied 003_engine_calculations.sql")
         elif command == "seed":
             run_sql_file(conn, MIGRATIONS_DIR / "002_seed_tenants.sql")
             print("Applied 002_seed_tenants.sql")

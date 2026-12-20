@@ -57,4 +57,3 @@ Lifecycle: Not started -> Draft -> In review -> Approved -> Baselined -> Superse
 
 - ID prefixes: `FR-<area>-NNN` (functional), `NFR-<attribute>-NNN` (non-functional), `BR-NNN` (business rule), `C-NNN` (constraint).
 - Modeled vs measured: projected numbers are labeled modeled. Only numbers recorded by the metering proxy or eval harness are labeled measured.
-- Branching and commits: see [CONTRIBUTING.md](../CONTRIBUTING.md) for the commit convention, PR/eval rules, and recommended commit sequence.

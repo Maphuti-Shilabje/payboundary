@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-payboundary}
       POSTGRES_DB: ${POSTGRES_DB:-payboundary}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./migrations:/docker-entrypoint-initdb.d:ro
@@ -39,6 +39,17 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql://payboundary:payboundary@postgres:5432/payboundary}
       METERING_PROXY_URL: http://metering_proxy:8004
+      ERP_BASE_URL: http://mock_erp:8003
+      MCP_SERVER_URL: http://mcp_server:8001
+      HITL_ED25519_PRIVATE_KEY: ${HITL_ED25519_PRIVATE_KEY:-}
+      HITL_ED25519_PUBLIC_KEY: ${HITL_ED25519_PUBLIC_KEY:-}
+      PII_VAULT_ENCRYPTION_KEY: ${PII_VAULT_ENCRYPTION_KEY:-}
+      MCP_CALLER_TOKEN_SECRET: ${MCP_CALLER_TOKEN_SECRET:-}
+      MANAGER_AUTH_SECRET: ${MANAGER_AUTH_SECRET:-}
+      WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
       MAX_JSON_BODY_BYTES: ${MAX_JSON_BODY_BYTES:-65536}
       MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-10485760}
       INTAKE_MAX_CONCURRENCY: ${INTAKE_MAX_CONCURRENCY:-20}
@@ -59,6 +70,8 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql://payboundary:payboundary@postgres:5432/payboundary}
       HITL_ED25519_PUBLIC_KEY: ${HITL_ED25519_PUBLIC_KEY:-}
+      MCP_CALLER_TOKEN_SECRET: ${MCP_CALLER_TOKEN_SECRET:-}
+      ERP_BASE_URL: http://mock_erp:8003
     depends_on:
       postgres:
         condition: service_healthy
