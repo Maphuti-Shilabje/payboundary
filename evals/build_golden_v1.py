@@ -276,7 +276,7 @@ def build_cases() -> list[dict]:
                 max_weekly_ot_hours=Decimal("5"),
             ),
             None,
-            ["bcea_s6_3_v2026"],
+            ["bcea_s6_3_v2025"],
         ),
         (
             "tenant_logistics_za",
@@ -296,49 +296,49 @@ def build_cases() -> list[dict]:
             "UIF ceiling minus R1 (R17,711)",
             PayrollInput("EMP-2005", date(2026, 11, 14), Decimal("17711.00")),
             None,
-            ["bcea_s6_3_v2026"],
+            ["uif_ceiling_2026"],
         ),
         (
             "tenant_retail_za",
             "UIF ceiling exact (R17,712)",
             PayrollInput("EMP-2006", date(2026, 11, 14), Decimal("17712.00")),
             None,
-            ["bcea_s6_3_v2026"],
+            ["uif_ceiling_2026"],
         ),
         (
             "tenant_retail_za",
             "UIF ceiling plus R1 (R17,713)",
             PayrollInput("EMP-2007", date(2026, 11, 14), Decimal("17713.00")),
             None,
-            ["bcea_s6_3_v2026"],
+            ["uif_ceiling_2026"],
         ),
         (
             "tenant_retail_za",
             "Tax-free threshold under 65 (R8,250/mo)",
             PayrollInput("EMP-2008", date(2026, 11, 14), Decimal("8250.00")),
             None,
-            ["bcea_s6_3_v2026"],
+            ["sars_tax_free_2026"],
         ),
         (
             "tenant_retail_za",
             "SARS bracket 1 upper edge (R20,425/mo)",
             PayrollInput("EMP-2009", date(2026, 11, 14), Decimal("20425.00")),
             None,
-            ["bcea_s6_3_v2026"],
+            ["sars_brackets_2026"],
         ),
         (
             "tenant_retail_za",
             "SARS bracket 2 crossing (R20,500/mo)",
             PayrollInput("EMP-2010", date(2026, 11, 14), Decimal("20500.00")),
             None,
-            ["bcea_s6_3_v2026"],
+            ["sars_brackets_2026"],
         ),
         (
             "tenant_retail_za",
             "SARS bracket 3 crossing (R32,000/mo)",
             PayrollInput("EMP-2011", date(2026, 11, 14), Decimal("32000.00")),
             None,
-            ["bcea_s6_3_v2026"],
+            ["sars_brackets_2026"],
         ),
         (
             "tenant_retail_za",
@@ -347,7 +347,7 @@ def build_cases() -> list[dict]:
                 "EMP-2012", date(2026, 11, 14), Decimal("12770.83"), age_band=AgeBand.AGE_65_TO_74
             ),
             None,
-            ["bcea_s6_3_v2026"],
+            ["sars_tax_free_2026"],
         ),
         (
             "tenant_retail_za",
@@ -356,7 +356,7 @@ def build_cases() -> list[dict]:
                 "EMP-2013", date(2026, 11, 14), Decimal("14275.00"), age_band=AgeBand.AGE_75_PLUS
             ),
             None,
-            ["bcea_s6_3_v2026"],
+            ["sars_tax_free_2026"],
         ),
         (
             "tenant_logistics_za",
