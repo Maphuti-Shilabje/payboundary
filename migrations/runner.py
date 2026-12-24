@@ -25,6 +25,8 @@ def main(command: str) -> None:
             print("Applied 001_initial_schema.sql")
             run_sql_file(conn, MIGRATIONS_DIR / "003_engine_calculations.sql")
             print("Applied 003_engine_calculations.sql")
+            run_sql_file(conn, MIGRATIONS_DIR / "004_telegram_channel.sql")
+            print("Applied 004_telegram_channel.sql")
         elif command == "seed":
             run_sql_file(conn, MIGRATIONS_DIR / "002_seed_tenants.sql")
             print("Applied 002_seed_tenants.sql")

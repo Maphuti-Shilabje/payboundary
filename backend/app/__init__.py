@@ -24,6 +24,11 @@ from backend.app.auth import (
 )
 from backend.app.limits import enforce_body_limit, make_concurrency_dependency
 from backend.app.scenarios import get_scenario_fixture
+from backend.app.telegram import (
+    TelegramClient,
+    parse_telegram_update,
+    verify_telegram_secret,
+)
 from backend.app.traces import (
     get_ablation_summary,
     get_adjustment_for_replay_check,
@@ -135,6 +140,15 @@ class AppSettings:
             "GROQ_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct"
         )
     )
+    telegram_bot_token: str = field(
+        default_factory=lambda: os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    )
+    telegram_webhook_secret: str = field(
+        default_factory=lambda: os.environ.get("TELEGRAM_WEBHOOK_SECRET", "")
+    )
+    default_telegram_tenant_id: str = field(
+        default_factory=lambda: os.environ.get("DEFAULT_TELEGRAM_TENANT_ID", "tenant_logistics_za")
+    )
 
 
 class ApproveRequest(BaseModel):
@@ -214,6 +228,7 @@ def create_app(
     vault_store: PIIVaultStore | None = None,
     checkpointer: Any | None = None,
     whatsapp_client: WhatsAppClient | None = None,
+    telegram_client: TelegramClient | None = None,
 ) -> FastAPI:
     cfg = settings or AppSettings()
     priv_b64, pub_b64 = _resolve_hitl_keys(cfg)
@@ -224,6 +239,9 @@ def create_app(
     wa_client = whatsapp_client or WhatsAppClient(
         access_token=cfg.whatsapp_access_token,
         phone_number_id=cfg.whatsapp_phone_number_id,
+    )
+    tg_client = telegram_client or TelegramClient(
+        bot_token=cfg.telegram_bot_token,
     )
 
     runtime: dict[str, Any] = {}
@@ -373,6 +391,11 @@ def create_app(
             "status": "ok",
             "llm_provider": "groq" if cfg.groq_api_key else "offline_deterministic",
             "llm_model": cfg.groq_model if cfg.groq_api_key else "function_model",
+            "telegram_channel": (
+                "configured"
+                if (cfg.telegram_bot_token and cfg.telegram_webhook_secret)
+                else "unconfigured"
+            ),
         }
 
     @app.get("/webhooks/whatsapp")
@@ -454,6 +477,89 @@ def create_app(
         if len(results) == 1:
             return JSONResponse(status_code=200, content=results[0])
         return JSONResponse(status_code=200, content={"results": results})
+
+    @app.post("/webhooks/telegram", dependencies=[intake_guard])
+    async def ingest_telegram_webhook(
+        request: Request,
+        x_telegram_bot_api_secret_token: Annotated[
+            str | None, Header(alias="X-Telegram-Bot-Api-Secret-Token")
+        ] = None,
+        x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-Id")] = None,
+    ) -> JSONResponse:
+        raw_body = await enforce_body_limit(request, cfg.max_json_body_bytes)
+        if not verify_telegram_secret(
+            x_telegram_bot_api_secret_token, cfg.telegram_webhook_secret
+        ):
+            raise HTTPException(status_code=403, detail="Invalid Telegram webhook secret token")
+
+        import json
+
+        try:
+            payload = json.loads(raw_body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload") from exc
+
+        msg = parse_telegram_update(payload)
+        if msg is None:
+            return JSONResponse(status_code=200, content={"status": "ignored_no_messages"})
+
+        lowered = msg.text.strip().lower()
+        if lowered in ("/start", "/help") and not msg.file_id:
+            await tg_client.send_text(
+                msg.chat_id,
+                (
+                    "PayBoundary Sandbox (SARS 2026/27 & BCEA)\n\n"
+                    "Send a payroll dispute with your employee ID and date, e.g.:\n"
+                    "EMP-1001 missing 12h OT and 8h unscheduled Sunday on 14 Nov 2026\n\n"
+                    "You can also attach a timesheet PDF or photo. "
+                    "SA IDs and phone numbers are encrypted in the POPIA vault before extraction."
+                ),
+            )
+            return JSONResponse(status_code=200, content={"status": "help_sent"})
+
+        tenant_id = x_tenant_id or cfg.default_telegram_tenant_id
+        deps, vault, _ = _get_runtime()
+        red_text = redactor.redact(msg.text)
+        sender_red = redactor.redact(msg.sender_id)
+
+        is_new, run_id = deps.dispute_store.dedup_or_create_webhook(
+            tenant_id=tenant_id,
+            message_id=msg.message_id,
+            channel="telegram",
+            redacted_text=red_text.redacted_text,
+        )
+        if not is_new:
+            return JSONResponse(
+                status_code=200,
+                content={"status": "duplicate_ignored", "run_id": run_id},
+            )
+
+        combined_mappings = {**red_text.mappings}
+        for k, v in sender_red.mappings.items():
+            if k not in combined_mappings:
+                combined_mappings[k] = v
+        vault.store(tenant_id, run_id, combined_mappings)
+
+        att_text = ""
+        if msg.file_id:
+            media_bytes = await tg_client.fetch_file(
+                msg.file_id, max_bytes=cfg.max_upload_bytes
+            )
+            if media_bytes:
+                raw_att = extract_attachment_text(msg.filename, msg.mime_type, media_bytes)
+                att_red = redactor.redact(raw_att)
+                vault.store(tenant_id, run_id, att_red.mappings)
+                att_text = att_red.redacted_text
+
+        res = await _run_dispute(
+            run_id=run_id,
+            tenant_id=tenant_id,
+            redacted_text=red_text.redacted_text,
+            attachment_text=att_text,
+        )
+        if res.get("reply") and msg.chat_id:
+            await tg_client.send_text(msg.chat_id, res["reply"])
+        return JSONResponse(status_code=200, content=res)
 
     @app.post("/api/v1/simulator/disputes", dependencies=[intake_guard])
     async def submit_simulator_dispute(request: Request) -> JSONResponse:

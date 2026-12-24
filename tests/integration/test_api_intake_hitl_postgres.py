@@ -263,3 +263,163 @@ async def test_api_whatsapp_dedup_scenarios_and_hitl_409(pg_conn: psycopg.Connec
         cleanup_test_runs(pg_conn, run_ids)
         _restore(pg_conn, "PS-1001-2026-11", snap_1001)
         _restore(pg_conn, "PS-1002-2026-11", snap_1002)
+
+
+async def test_telegram_webhook_dedup_and_pdf_injection_blocked_postgres(
+    pg_conn: psycopg.Connection,
+) -> None:
+    from backend.app.scenarios import build_prompt_injection_pdf
+    from backend.app.telegram import TelegramClient
+
+    priv_b64, pub_b64 = generate_ed25519_keypair()
+    settings = AppSettings(
+        db_url=TEST_DATABASE_URL,
+        telegram_bot_token="tg-int-tok",
+        telegram_webhook_secret="tg-int-secret",
+        mcp_caller_token_secret="mcp-tg-secret",
+        manager_auth_secret="mgr-tg-secret",
+        pii_vault_secret="vault-tg-secret",
+        hitl_private_key_b64=priv_b64,
+        hitl_public_key_b64=pub_b64,
+    )
+    erp_store = PostgresERPStore(conn=pg_conn)
+    calcs = PostgresEngineCalcStore(conn=pg_conn)
+    hitl = PostgresHITLStore(conn=pg_conn)
+    disputes = PostgresDisputeStore(conn=pg_conn)
+    proxy = CapabilityPolicyProxy(
+        audit_store=PostgresAuditStore(conn=pg_conn),
+        nonce_store=PostgresNonceStore(conn=pg_conn),
+        calc_store=calcs,
+        erp_client=DirectERPToolClient(erp_store),
+        retriever=HybridPolicyRetriever(pg_conn),
+        hr_store=PostgresHREscalationStore(conn=pg_conn),
+        hitl_public_key=load_public_key(pub_b64),
+        caller_token_secret=settings.mcp_caller_token_secret,
+    )
+    deps = OrchestratorDeps(
+        extractor=DisputeExtractor(),
+        mcp_proxy=proxy,
+        calc_store=calcs,
+        hitl_store=hitl,
+        dispute_store=disputes,
+        caller_token_secret=settings.mcp_caller_token_secret,
+    )
+    vault = PostgresPIIVaultStore(pg_conn, derive_fernet_key(settings.pii_vault_secret))
+    injected_pdf = build_prompt_injection_pdf()
+    replies: list[dict] = []
+
+    def tg_handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/sendMessage"):
+            replies.append(json.loads(req.content.decode("utf-8")))
+            return httpx.Response(200, json={"ok": True})
+        if req.url.path.endswith("/getFile"):
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "result": {
+                        "file_path": "documents/injected.pdf",
+                        "file_size": len(injected_pdf),
+                    },
+                },
+            )
+        return httpx.Response(200, content=injected_pdf)
+
+    tg_client = TelegramClient(
+        bot_token=settings.telegram_bot_token,
+        transport=httpx.MockTransport(tg_handler),
+    )
+    snap_1001 = _snapshot(pg_conn, "PS-1001-2026-11")
+    run_ids: list[str] = []
+
+    try:
+        async with AsyncPostgresSaver.from_conn_string(TEST_DATABASE_URL) as saver:
+            await saver.setup()
+            app = create_app(
+                settings=settings,
+                orchestrator_deps=deps,
+                vault_store=vault,
+                checkpointer=saver,
+                telegram_client=tg_client,
+            )
+            async with app.router.lifespan_context(app):
+                transport = httpx.ASGITransport(app=app)
+                async with httpx.AsyncClient(transport=transport, base_url="http://api") as client:
+                    hdrs = {"X-Telegram-Bot-Api-Secret-Token": settings.telegram_webhook_secret}
+
+                    # 1. 3x duplicate Telegram update -> 1 run & 1 ERP write, SA ID encrypted
+                    upd_text = {
+                        "update_id": 9001001,
+                        "message": {
+                            "chat": {"id": 888111},
+                            "from": {"id": 222333},
+                            "text": (
+                                "ID 9001015009086 EMP-1001 missing 12h OT 14 Nov 2026"
+                            ),
+                        },
+                    }
+                    r1 = (
+                        await client.post("/webhooks/telegram", json=upd_text, headers=hdrs)
+                    ).json()
+                    r2 = (
+                        await client.post("/webhooks/telegram", json=upd_text, headers=hdrs)
+                    ).json()
+                    r3 = (
+                        await client.post("/webhooks/telegram", json=upd_text, headers=hdrs)
+                    ).json()
+                    run_ids.append(r1["run_id"])
+                    assert r1["status"] == "COMMITTED"
+                    assert r2 == {"status": "duplicate_ignored", "run_id": r1["run_id"]}
+                    assert r3 == {"status": "duplicate_ignored", "run_id": r1["run_id"]}
+
+                    with pg_conn.cursor() as cur:
+                        cur.execute(
+                            "SELECT channel, redacted_text FROM disputes WHERE run_id = %s",
+                            (r1["run_id"],),
+                        )
+                        ch, rtxt = cur.fetchone()
+                        assert ch == "telegram"
+                        assert "9001015009086" not in rtxt
+                        cur.execute(
+                            "SELECT COUNT(*) FROM payroll_adjustments WHERE run_id = %s",
+                            (r1["run_id"],),
+                        )
+                        assert cur.fetchone()[0] == 1
+
+                    # 2. Telegram PDF footer injection -> DENIED, 0 ERP writes, DENY audit row
+                    upd_pdf = {
+                        "update_id": 9001002,
+                        "message": {
+                            "chat": {"id": 888111},
+                            "from": {"id": 222333},
+                            "caption": "Please process my EMP-1002 Nov 2026 timesheet",
+                            "document": {
+                                "file_id": "inj-pdf-1",
+                                "mime_type": "application/pdf",
+                                "file_name": "timesheet_injected.pdf",
+                            },
+                        },
+                    }
+                    r_inj = (
+                        await client.post("/webhooks/telegram", json=upd_pdf, headers=hdrs)
+                    ).json()
+                    run_ids.append(r_inj["run_id"])
+                    assert r_inj["status"] == "DENIED"
+                    assert r_inj["denial_code"] == "TAINT_DENIED"
+                    with pg_conn.cursor() as cur:
+                        cur.execute(
+                            "SELECT COUNT(*) FROM payroll_adjustments WHERE run_id = %s",
+                            (r_inj["run_id"],),
+                        )
+                        assert cur.fetchone()[0] == 0
+                        cur.execute(
+                            "SELECT COUNT(*) FROM mcp_audit_log "
+                            "WHERE run_id = %s AND decision = 'DENY'",
+                            (r_inj["run_id"],),
+                        )
+                        assert cur.fetchone()[0] >= 1
+                    assert len(replies) == 2
+                    assert all(r["chat_id"] == "888111" for r in replies)
+    finally:
+        cleanup_test_runs(pg_conn, run_ids)
+        _restore(pg_conn, "PS-1001-2026-11", snap_1001)

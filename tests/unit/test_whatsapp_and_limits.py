@@ -188,3 +188,145 @@ async def test_concurrency_dependency_returns_429_on_breach() -> None:
         assert r2.status_code == 429
         release.set()
         assert (await t1).status_code == 200
+
+
+async def test_telegram_secret_parser_client_and_webhook_limits() -> None:
+    from backend.app.telegram import (
+        TelegramClient,
+        parse_telegram_update,
+        verify_telegram_secret,
+    )
+
+    assert verify_telegram_secret(None, "tg-secret") is False
+    assert verify_telegram_secret("wrong", "tg-secret") is False
+    assert verify_telegram_secret("tg-secret", "") is False
+    assert verify_telegram_secret("tg-secret", "tg-secret") is True
+
+    # Parse text, PDF document, and largest photo
+    t_msg = parse_telegram_update(
+        {
+            "update_id": 101,
+            "message": {
+                "chat": {"id": 555},
+                "from": {"id": 777},
+                "text": "EMP-1001 missing 12h OT 14 Nov 2026",
+            },
+        }
+    )
+    assert t_msg is not None
+    assert t_msg.message_id == "tg:101"
+    assert t_msg.chat_id == "555"
+
+    d_msg = parse_telegram_update(
+        {
+            "update_id": 102,
+            "message": {
+                "chat": {"id": 555},
+                "caption": "timesheet",
+                "document": {
+                    "file_id": "doc-1",
+                    "mime_type": "application/pdf",
+                    "file_name": "nov.pdf",
+                },
+            },
+        }
+    )
+    assert d_msg is not None and d_msg.file_id == "doc-1" and d_msg.filename == "nov.pdf"
+
+    p_msg = parse_telegram_update(
+        {
+            "update_id": 103,
+            "message": {
+                "chat": {"id": 555},
+                "caption": "photo proof",
+                "photo": [{"file_id": "small"}, {"file_id": "large"}],
+            },
+        }
+    )
+    assert p_msg is not None and p_msg.file_id == "large" and p_msg.mime_type == "image/jpeg"
+
+    # Mock TelegramClient send_text + fetch_file
+    sent_calls: list[dict] = []
+
+    def tg_handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/sendMessage"):
+            sent_calls.append(json.loads(req.content.decode("utf-8")))
+            return httpx.Response(200, json={"ok": True})
+        if req.url.path.endswith("/getFile"):
+            return httpx.Response(
+                200,
+                json={"ok": True, "result": {"file_path": "docs/a.pdf", "file_size": 5}},
+            )
+        return httpx.Response(200, content=b"hello")
+
+    tg_client = TelegramClient(bot_token="bot-tok", transport=httpx.MockTransport(tg_handler))
+    assert (await tg_client.fetch_file("doc-1")) == b"hello"
+
+    priv_b64, pub_b64 = generate_ed25519_keypair()
+    settings = AppSettings(
+        telegram_bot_token="bot-tok",
+        telegram_webhook_secret="tg-secret-ok",
+        mcp_caller_token_secret="mcp-unit-secret",
+        manager_auth_secret="mgr-unit-secret",
+        pii_vault_secret="vault-unit-secret",
+        hitl_private_key_b64=priv_b64,
+        hitl_public_key_b64=pub_b64,
+        max_json_body_bytes=1024,
+    )
+    calcs = InMemoryEngineCalcStore()
+    proxy = CapabilityPolicyProxy(
+        audit_store=InMemoryAuditStore(),
+        nonce_store=InMemoryNonceStore(),
+        calc_store=calcs,
+        erp_client=_NullERP(),
+        retriever=_NullRetriever(),
+        hr_store=InMemoryHREscalationStore(),
+        hitl_public_key=load_public_key(pub_b64),
+        caller_token_secret=settings.mcp_caller_token_secret,
+    )
+    deps = OrchestratorDeps(
+        extractor=DisputeExtractor(),
+        mcp_proxy=proxy,
+        calc_store=calcs,
+        hitl_store=InMemoryHITLStore(),
+        dispute_store=InMemoryDisputeStore(),
+        caller_token_secret=settings.mcp_caller_token_secret,
+    )
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    app = create_app(
+        settings=settings,
+        orchestrator_deps=deps,
+        vault_store=InMemoryPIIVaultStore(derive_fernet_key(settings.pii_vault_secret)),
+        checkpointer=InMemorySaver(),
+        telegram_client=tg_client,
+    )
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://api") as client:
+            h = (await client.get("/health")).json()
+            assert h["telegram_channel"] == "configured"
+
+            start_body = json.dumps(
+                {
+                    "update_id": 1,
+                    "message": {"chat": {"id": 42}, "text": "/start"},
+                }
+            ).encode("utf-8")
+            assert (await client.post("/webhooks/telegram", content=start_body)).status_code == 403
+            r_ok = await client.post(
+                "/webhooks/telegram",
+                content=start_body,
+                headers={"X-Telegram-Bot-Api-Secret-Token": "tg-secret-ok"},
+            )
+            assert r_ok.status_code == 200
+            assert r_ok.json()["status"] == "help_sent"
+            assert sent_calls and sent_calls[0]["chat_id"] == "42"
+
+            big_body = b'{"x":"' + b"a" * 2000 + b'"}'
+            r_big = await client.post(
+                "/webhooks/telegram",
+                content=big_body,
+                headers={"X-Telegram-Bot-Api-Secret-Token": "tg-secret-ok"},
+            )
+            assert r_big.status_code == 413
