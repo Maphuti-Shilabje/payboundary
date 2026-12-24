@@ -56,3 +56,25 @@ def test_mcp_policy_core_has_zero_forbidden_imports() -> None:
                     violations.append(f"{path.name}: from {node.module} import ...")
 
     assert violations == [], f"Forbidden imports in mcp_server policy core: {violations}"
+
+
+def test_router_has_zero_forbidden_imports() -> None:
+    router_dir = Path(__file__).resolve().parents[2] / "router"
+    py_files = sorted(router_dir.rglob("*.py"))
+    assert py_files, "Expected Python modules in router/"
+
+    violations: list[str] = []
+    for path in py_files:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    top = alias.name.split(".")[0]
+                    if top in FORBIDDEN_IMPORTS:
+                        violations.append(f"{path.name}: import {alias.name}")
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                top = node.module.split(".")[0]
+                if top in FORBIDDEN_IMPORTS:
+                    violations.append(f"{path.name}: from {node.module} import ...")
+
+    assert violations == [], f"Forbidden imports in router/: {violations}"
