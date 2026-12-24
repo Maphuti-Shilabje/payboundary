@@ -207,6 +207,27 @@ def build_dispute_graph(deps: OrchestratorDeps, checkpointer: Any) -> Any:
         )
         if not ps_resp.get("ok"):
             code = str(ps_resp.get("error_code") or "TENANT_SCOPE_DENIED")
+            if code in ("BREAKER_TRIPPED", "ERP_EXHAUSTED"):
+                deps.mcp_proxy.execute_tool(
+                    "escalate_to_hr",
+                    {
+                        "category": code,
+                        "redacted_summary": (
+                            f"ERP read degraded ({code}) on run {state['run_id']}: "
+                            f"{ps_resp.get('message', '')}"
+                        ),
+                    },
+                    tok,
+                )
+                deps.dispute_store.update_status(
+                    state["run_id"], state["tenant_id"], "FAILED_ESCALATED"
+                )
+                return {
+                    "status": "FAILED_ESCALATED",
+                    "denial_code": code,
+                    "escalation_category": code,
+                    "reply": f"Dispute escalated for manual handling ({code}). Zero ERP writes.",
+                }
             deps.dispute_store.update_status(state["run_id"], state["tenant_id"], "DENIED")
             return {
                 "status": "DENIED",
@@ -220,6 +241,31 @@ def build_dispute_graph(deps: OrchestratorDeps, checkpointer: Any) -> Any:
             {"employee_id": emp_id, "date_from": date_from, "date_to": date_to},
             tok,
         )
+        if not sh_resp.get("ok") and sh_resp.get("error_code") in (
+            "BREAKER_TRIPPED",
+            "ERP_EXHAUSTED",
+        ):
+            code = str(sh_resp["error_code"])
+            deps.mcp_proxy.execute_tool(
+                "escalate_to_hr",
+                {
+                    "category": code,
+                    "redacted_summary": (
+                        f"ERP shift lookup degraded ({code}) on run {state['run_id']}: "
+                        f"{sh_resp.get('message', '')}"
+                    ),
+                },
+                tok,
+            )
+            deps.dispute_store.update_status(
+                state["run_id"], state["tenant_id"], "FAILED_ESCALATED"
+            )
+            return {
+                "status": "FAILED_ESCALATED",
+                "denial_code": code,
+                "escalation_category": code,
+                "reply": f"Dispute escalated for manual handling ({code}). Zero ERP writes.",
+            }
         shifts = (sh_resp.get("result") or {}).get("shifts", []) if sh_resp.get("ok") else []
 
         pol_resp = deps.mcp_proxy.execute_tool(
@@ -333,7 +379,7 @@ def build_dispute_graph(deps: OrchestratorDeps, checkpointer: Any) -> Any:
         }
 
     def route_after_calculate(state: DisputeGraphState) -> str:
-        if state.get("status") == "DENIED":
+        if state.get("status") in ("DENIED", "FAILED_ESCALATED"):
             return END
         delta = Decimal(str(state.get("adjustment_delta") or "0.00"))
         if delta == Decimal("0.00"):
@@ -475,6 +521,32 @@ def build_dispute_graph(deps: OrchestratorDeps, checkpointer: Any) -> Any:
                 "force_hitl": True,
                 "approval_checkpoint_id": None,
                 "hitl_decision": None,
+            }
+
+        if error_code in ("BREAKER_TRIPPED", "ERP_EXHAUSTED"):
+            deps.mcp_proxy.execute_tool(
+                "escalate_to_hr",
+                {
+                    "category": error_code,
+                    "redacted_summary": (
+                        f"ERP write degraded ({error_code}) on run {state['run_id']}: "
+                        f"{resp.get('message', '')}"
+                    ),
+                },
+                tok,
+            )
+            deps.dispute_store.update_status(
+                state["run_id"], state["tenant_id"], "FAILED_ESCALATED"
+            )
+            return {
+                "status": "FAILED_ESCALATED",
+                "denial_code": error_code,
+                "escalation_category": error_code,
+                "stale_conflict": False,
+                "reply": (
+                    f"ERP retries exhausted or breaker tripped ({error_code}). "
+                    "Escalated to HR for manual completion."
+                ),
             }
 
         deps.dispute_store.update_status(state["run_id"], state["tenant_id"], "DENIED")

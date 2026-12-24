@@ -134,6 +134,17 @@ class ERPToolClient(Protocol):
     ) -> tuple[int, dict[str, Any]]: ...
 
 
+_DB_DENIAL_REASONS: frozenset[str] = frozenset(
+    {
+        "TENANT_SCOPE_DENIED",
+        "HITL_REQUIRED",
+        "TAINT_DENIED",
+        "INVALID_CHECKPOINT_TOKEN",
+        "STALE_RECORD_CONFLICT",
+    }
+)
+
+
 class CapabilityPolicyProxy:
     """Framework-free capability policy proxy enforcing TB-2 -> TB-3 invariants.
 
@@ -177,14 +188,18 @@ class CapabilityPolicyProxy:
         audit_id = 0
         if caller is not None:
             taint = ",".join(caller.provenance_flags) if caller.provenance_flags else "clean"
+            db_reason = error_code if error_code in _DB_DENIAL_REASONS else None
+            audit_args = scrubbed_args if isinstance(scrubbed_args, dict) else {}
+            if db_reason is None:
+                audit_args = {**audit_args, "__error_code__": error_code}
             audit_id = self._audit.append(
                 run_id=caller.run_id,
                 tenant_id=caller.tenant_id,
                 tool_name=tool_name,
                 decision="DENY",
-                denial_reason=error_code,
+                denial_reason=db_reason,
                 taint_status=taint,
-                redacted_args=scrubbed_args if isinstance(scrubbed_args, dict) else {},
+                redacted_args=audit_args,
             )
         payload: dict[str, Any] = {
             "ok": False,
@@ -291,15 +306,42 @@ class CapabilityPolicyProxy:
                     message="Payslip not found within authenticated tenant scope",
                     args=args,
                 )
+            except RuntimeError as exc:
+                code = (
+                    "BREAKER_TRIPPED"
+                    if "breaker" in type(exc).__name__.lower()
+                    else "ERP_EXHAUSTED"
+                )
+                return self._deny(
+                    caller=caller,
+                    tool_name=tool_name,
+                    error_code=code,
+                    message=str(exc),
+                    args=args,
+                )
             return self._allow(caller=caller, tool_name=tool_name, args=args, result=payslip)
 
         if tool_name == "get_shift_roster":
-            shifts = self._erp.get_shifts(
-                caller.tenant_id,
-                args["employee_id"],
-                date.fromisoformat(args["date_from"]),
-                date.fromisoformat(args["date_to"]),
-            )
+            try:
+                shifts = self._erp.get_shifts(
+                    caller.tenant_id,
+                    args["employee_id"],
+                    date.fromisoformat(args["date_from"]),
+                    date.fromisoformat(args["date_to"]),
+                )
+            except RuntimeError as exc:
+                code = (
+                    "BREAKER_TRIPPED"
+                    if "breaker" in type(exc).__name__.lower()
+                    else "ERP_EXHAUSTED"
+                )
+                return self._deny(
+                    caller=caller,
+                    tool_name=tool_name,
+                    error_code=code,
+                    message=str(exc),
+                    args=args,
+                )
             return self._allow(
                 caller=caller,
                 tool_name=tool_name,
@@ -489,6 +531,19 @@ class CapabilityPolicyProxy:
                     "current_record_version": exc.current_record_version,
                     "current_payslip": exc.current_payslip,
                 },
+            )
+        except RuntimeError as exc:
+            code = (
+                "BREAKER_TRIPPED"
+                if "breaker" in type(exc).__name__.lower()
+                else "ERP_EXHAUSTED"
+            )
+            return self._deny(
+                caller=caller,
+                tool_name=tool_name,
+                error_code=code,
+                message=str(exc),
+                args=args,
             )
 
         erp_mutated = status_code == 201
