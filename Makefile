@@ -1,4 +1,4 @@
-.PHONY: up down test lint migrate seed eval eval-heldout redteam
+.PHONY: up down test lint migrate seed eval eval-heldout redteam web-lint web-build
 
 up:
 	docker compose up --build
@@ -26,3 +26,9 @@ eval-heldout:
 
 redteam:
 	uv run python -m redteam.runner --out evals/results/redteam.json
+
+web-lint:
+	cd web && npm run lint
+
+web-build:
+	cd web && npm run build

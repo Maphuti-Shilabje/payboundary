@@ -53,6 +53,9 @@ services:
       MAX_JSON_BODY_BYTES: ${MAX_JSON_BODY_BYTES:-65536}
       MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-10485760}
       INTAKE_MAX_CONCURRENCY: ${INTAKE_MAX_CONCURRENCY:-20}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      CHAOS_ENDPOINTS_ENABLED: ${CHAOS_ENDPOINTS_ENABLED:-true}
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-http://localhost:3001}
     ports:
       - "8000:8000"
     depends_on:
@@ -102,11 +105,18 @@ services:
     profiles: ["full"]
 
   web:
-    image: node:22-alpine
-    working_dir: /app
-    command: ["npm", "run", "dev"]
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.web
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
     ports:
       - "3000:3000"
+    depends_on:
+      api:
+        condition: service_started
     profiles: ["full"]
 
   clickhouse:

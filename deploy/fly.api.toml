@@ -1,0 +1,30 @@
+app = "payboundary-api"
+primary_region = "jnb"
+
+[build]
+  dockerfile = "../docker/Dockerfile.python"
+
+[env]
+  PORT = "8000"
+  CHAOS_ENDPOINTS_ENABLED = "false"
+  MAX_JSON_BODY_BYTES = "65536"
+  MAX_UPLOAD_BYTES = "10485760"
+  INTAKE_MAX_CONCURRENCY = "20"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    timeout = "5s"
+    path = "/health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
