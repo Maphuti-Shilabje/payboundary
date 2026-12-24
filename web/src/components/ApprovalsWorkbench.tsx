@@ -43,7 +43,7 @@ const FILTERS: Array<{ value: string; label: string }> = [
 ];
 
 export function ApprovalsWorkbench() {
-  const { tenantId, token, apiOnline, refreshStatus } = useTenant();
+  const { tenantId, token, refreshStatus } = useTenant();
   const tenantInfo = TENANTS[tenantId];
 
   const [filter, setFilter] = useState("PENDING");
@@ -67,7 +67,10 @@ export function ApprovalsWorkbench() {
   const [rejectReason, setRejectReason] = useState("Shift unverified with depot supervisor");
 
   const reload = useCallback(async () => {
-    if (!token) return;
+    if (!token) {
+      await refreshStatus();
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -83,7 +86,7 @@ export function ApprovalsWorkbench() {
     } finally {
       setLoading(false);
     }
-  }, [token, filter]);
+  }, [token, filter, refreshStatus]);
 
   useEffect(() => {
     if (!token) return;
@@ -245,7 +248,7 @@ export function ApprovalsWorkbench() {
               type="button"
               className="btn btn-sm"
               onClick={() => void reload()}
-              disabled={loading || apiOnline === false}
+              disabled={loading}
             >
               <RefreshCw size={14} aria-hidden="true" />
               Refresh

@@ -82,6 +82,24 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
     };
   }, [tenantId]);
 
+  useEffect(() => {
+    if (apiOnline !== false) return;
+    const id = window.setInterval(() => {
+      void refreshStatus();
+    }, 4000);
+    return () => window.clearInterval(id);
+  }, [apiOnline, refreshStatus]);
+
+  useEffect(() => {
+    const onFocus = () => {
+      if (apiOnline !== true) {
+        void refreshStatus();
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [apiOnline, refreshStatus]);
+
   return (
     <TenantContext.Provider
       value={{

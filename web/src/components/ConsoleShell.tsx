@@ -170,6 +170,18 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
             />
             <span className="sys-status-text">{statusText}</span>
           </div>
+          {apiOnline === false && (
+            <button
+              type="button"
+              className="link-btn"
+              title="Reconnect to backend API"
+              aria-label="Reconnect to backend API"
+              onClick={() => void refreshStatus()}
+            >
+              <RotateCcw size={12} aria-hidden="true" />
+              <span className="link-btn-text">Reconnect</span>
+            </button>
+          )}
           <p className="side-meta">
             SARS 2026/27 tax tables
             <br />

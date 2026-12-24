@@ -159,7 +159,7 @@ function CacheSweepChart({ rows }: { rows: CacheSweepRow[] }) {
 }
 
 export function TracesWorkbench() {
-  const { tenantId, apiOnline } = useTenant();
+  const { tenantId, apiOnline, refreshStatus } = useTenant();
   const tenantInfo = TENANTS[tenantId];
   const searchParams = useSearchParams();
   const initialRunId = searchParams.get("run_id");
@@ -183,6 +183,9 @@ export function TracesWorkbench() {
     setLoading(true);
     setError(null);
     try {
+      if (apiOnline !== true) {
+        await refreshStatus();
+      }
       const [tRes, rRes] = await Promise.all([
         listTraces(scopeAll ? undefined : tenantId, 40),
         getAblationReport(),
@@ -194,9 +197,10 @@ export function TracesWorkbench() {
     } finally {
       setLoading(false);
     }
-  }, [scopeAll, tenantId]);
+  }, [scopeAll, tenantId, apiOnline, refreshStatus]);
 
   useEffect(() => {
+    if (apiOnline === false) return;
     let active = true;
     (async () => {
       try {
@@ -216,7 +220,7 @@ export function TracesWorkbench() {
     return () => {
       active = false;
     };
-  }, [scopeAll, tenantId]);
+  }, [scopeAll, tenantId, apiOnline]);
 
   useEffect(() => {
     if (!sheetOpen || !selectedRunId) return;
@@ -293,7 +297,7 @@ export function TracesWorkbench() {
               type="button"
               className="btn btn-sm"
               onClick={() => void reload()}
-              disabled={loading || apiOnline === false}
+              disabled={loading}
             >
               <RefreshCw size={14} aria-hidden="true" />
               Refresh

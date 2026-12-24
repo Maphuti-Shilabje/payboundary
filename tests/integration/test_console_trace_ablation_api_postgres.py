@@ -243,6 +243,14 @@ async def test_console_traces_replay_ablations_demo_auth_and_chaos(
                     # 6. Unknown trace -> 404
                     r_404 = await client.get("/api/v1/traces/not-a-uuid")
                     assert r_404.status_code == 404
+
+                    # 7. LAN dev origin allowed in CORS when chaos_endpoints_enabled=True
+                    r_cors = await client.get(
+                        "/health", headers={"Origin": "http://192.168.9.183:3000"}
+                    )
+                    assert r_cors.headers.get("access-control-allow-origin") == (
+                        "http://192.168.9.183:3000"
+                    )
     finally:
         cleanup_test_runs(pg_conn, run_ids)
         _restore(pg_conn, "PS-1001-2026-11", snap_1001)
@@ -286,3 +294,7 @@ async def test_demo_endpoints_blocked_when_chaos_disabled(pg_conn: psycopg.Conne
                     )
                 ).status_code == 403
                 assert (await client.post("/api/v1/simulator/reset-demo")).status_code == 403
+                r_cors = await client.get(
+                    "/health", headers={"Origin": "http://192.168.9.183:3000"}
+                )
+                assert "access-control-allow-origin" not in r_cors.headers
