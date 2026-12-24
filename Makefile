@@ -1,4 +1,4 @@
-.PHONY: up down test lint migrate seed eval redteam
+.PHONY: up down test lint migrate seed eval eval-heldout redteam
 
 up:
 	docker compose up --build
@@ -21,5 +21,8 @@ seed:
 eval:
 	uv run python -m evals.runner --arm deterministic --split all --out evals/results/latest.json
 
+eval-heldout:
+	uv run python -m evals.runner --arm arm3_cached_tiered --split held_out --check-gates --out evals/results/held_out.json
+
 redteam:
-	@echo "Promptfoo OWASP red-team harness lands in Phase 3."
+	uv run python -m redteam.runner --out evals/results/redteam.json
