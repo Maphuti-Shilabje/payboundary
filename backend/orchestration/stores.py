@@ -353,14 +353,18 @@ def _hitl_row_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
         "expires_at": row[11].isoformat() if row[11] else None,
         "created_at": row[12].isoformat() if row[12] else None,
         "decided_at": row[13].isoformat() if row[13] else None,
+        "redacted_text": row[14] if len(row) > 14 else None,
+        "channel": row[15] if len(row) > 15 else None,
     }
 
 
 _HITL_SELECT = """
-    SELECT checkpoint_id, run_id, tenant_id, employee_id, erp_record_version,
-           adjustment_delta, diff_payload, citations, status, decision_by,
-           decision_reason, expires_at, created_at, decided_at
-    FROM hitl_approvals
+    SELECT h.checkpoint_id, h.run_id, h.tenant_id, h.employee_id, h.erp_record_version,
+           h.adjustment_delta, h.diff_payload, h.citations, h.status, h.decision_by,
+           h.decision_reason, h.expires_at, h.created_at, h.decided_at,
+           d.redacted_text, d.channel
+    FROM hitl_approvals h
+    LEFT JOIN disputes d ON d.run_id = h.run_id
 """
 
 
@@ -411,7 +415,7 @@ class PostgresHITLStore(_ConnMixin):
     def get_approval(self, checkpoint_id: str, tenant_id: str) -> dict[str, Any] | None:
         with self._connection() as conn, conn.cursor() as cur:
             cur.execute(
-                _HITL_SELECT + " WHERE checkpoint_id = %s AND tenant_id = %s",
+                _HITL_SELECT + " WHERE h.checkpoint_id = %s AND h.tenant_id = %s",
                 (checkpoint_id, tenant_id),
             )
             row = cur.fetchone()
@@ -423,13 +427,13 @@ class PostgresHITLStore(_ConnMixin):
         with self._connection() as conn, conn.cursor() as cur:
             if status is None:
                 cur.execute(
-                    _HITL_SELECT + " WHERE tenant_id = %s ORDER BY created_at DESC",
+                    _HITL_SELECT + " WHERE h.tenant_id = %s ORDER BY h.created_at DESC",
                     (tenant_id,),
                 )
             else:
                 cur.execute(
                     _HITL_SELECT
-                    + " WHERE tenant_id = %s AND status = %s ORDER BY created_at DESC",
+                    + " WHERE h.tenant_id = %s AND h.status = %s ORDER BY h.created_at DESC",
                     (tenant_id, status),
                 )
             rows = cur.fetchall()

@@ -4,18 +4,35 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Annotated, Any
 
 import psycopg
 from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
-from backend.app.auth import ManagerAuthError, ManagerContext, verify_manager_token
+from backend.app.auth import (
+    ManagerAuthError,
+    ManagerContext,
+    mint_manager_token,
+    verify_manager_token,
+)
 from backend.app.limits import enforce_body_limit, make_concurrency_dependency
 from backend.app.scenarios import get_scenario_fixture
+from backend.app.traces import (
+    get_ablation_summary,
+    get_adjustment_for_replay_check,
+    get_dispute_snapshot,
+    get_trace_detail,
+    list_traces,
+    mutate_erp_record_version,
+    reset_demo_payslips,
+    run_outbox_reconciliation,
+)
 from backend.app.whatsapp import WhatsAppClient, parse_whatsapp_payload, verify_meta_signature
 from backend.orchestration.extractor import DisputeExtractor, extract_attachment_text
 from backend.orchestration.graph import OrchestratorDeps, build_dispute_graph
@@ -96,6 +113,18 @@ class AppSettings:
     intake_max_concurrency: int = field(
         default_factory=lambda: int(os.environ.get("INTAKE_MAX_CONCURRENCY", "20"))
     )
+    cors_origins: str = field(
+        default_factory=lambda: os.environ.get(
+            "CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
+        )
+    )
+    chaos_endpoints_enabled: bool = field(
+        default_factory=lambda: os.environ.get("CHAOS_ENDPOINTS_ENABLED", "true").lower()
+        not in ("false", "0", "no")
+    )
+    langfuse_host: str = field(
+        default_factory=lambda: os.environ.get("LANGFUSE_HOST", "http://localhost:3001")
+    )
 
 
 class ApproveRequest(BaseModel):
@@ -105,6 +134,17 @@ class ApproveRequest(BaseModel):
 
 class RejectRequest(BaseModel):
     reason: str = Field(default="Rejected by manager", max_length=1000)
+
+
+class DemoTokenRequest(BaseModel):
+    tenant_id: str = Field(default="tenant_logistics_za")
+    manager_id: str = Field(default="", max_length=128)
+
+
+class MutateERPRequest(BaseModel):
+    tenant_id: str = Field(default="tenant_logistics_za")
+    employee_id: str = Field(default="EMP-1002")
+    pay_period: str = Field(default="2026-11", pattern=r"^[0-9]{4}-[0-9]{2}$")
 
 
 class _LazyRetriever:
@@ -220,6 +260,14 @@ def create_app(
             yield
 
     app = FastAPI(title="PayBoundary Intake & HITL API", version="0.1.0", lifespan=lifespan)
+    allowed_origins = [o.strip() for o in cfg.cors_origins.split(",") if o.strip()]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins or ["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     intake_guard = make_concurrency_dependency(cfg.intake_max_concurrency)
 
     def _get_runtime() -> tuple[OrchestratorDeps, PIIVaultStore, Any]:
@@ -267,6 +315,7 @@ def create_app(
                 "tenant_id": tenant_id,
                 "status": "AWAITING_HITL",
                 "provenance": "untrusted_external",
+                "redacted_text": redacted_text,
                 "checkpoint_id": intr["checkpoint_id"],
                 "erp_record_version": intr["erp_record_version"],
                 "adjustment_delta": intr["adjustment_delta"],
@@ -282,9 +331,11 @@ def create_app(
             "tenant_id": tenant_id,
             "status": out.get("status", "PROCESSING"),
             "provenance": "untrusted_external",
+            "redacted_text": redacted_text,
             "denial_code": out.get("denial_code"),
             "escalation_category": out.get("escalation_category"),
             "adjustment_delta": out.get("adjustment_delta"),
+            "diff_payload": out.get("diff_payload"),
             "citations": out.get("citations") or [],
             "reply": out.get("reply", ""),
         }
@@ -472,6 +523,54 @@ def create_app(
         )
         res["scenario_id"] = scenario_id
         res["chaos_profile"] = fixture.chaos_profile
+        if scenario_id == "erp_chaos_storm":
+            already_adjusted = res.get("adjustment_delta") in (None, "0.00")
+            adj = get_adjustment_for_replay_check(
+                cfg.db_url,
+                run_id=res["run_id"],
+                tenant_id=fixture.tenant_id,
+                employee_id="EMP-1001",
+            )
+            idempotent_verified = False
+            replay_status_code: int | None = None
+            idempotency_key_used: str | None = None
+            if adj is not None:
+                idempotency_key_used = str(adj["idempotency_key"])
+                erp_store = PostgresERPStore(db_url=cfg.db_url)
+                replay_code, _, replayed_flag = erp_store.apply_adjustment(
+                    tenant_id=adj["tenant_id"],
+                    idempotency_key=adj["idempotency_key"],
+                    expected_record_version=1,
+                    adjustment_id=adj["adjustment_id"],
+                    employee_id=adj["employee_id"],
+                    payslip_id=adj["payslip_id"],
+                    run_id=adj["run_id"],
+                    gross_delta=adj["gross_delta"],
+                    paye_delta=adj["paye_delta"],
+                    uif_delta=adj["uif_delta"],
+                    net_delta=adj["net_delta"],
+                    overtime_delta=Decimal("0.00"),
+                    sunday_holiday_delta=Decimal("0.00"),
+                    rule_ids=adj["rule_ids"],
+                    approved_by=adj["approved_by"],
+                )
+                replay_status_code = replay_code
+                idempotent_verified = replay_code == 200 and bool(replayed_flag)
+            mismatches = run_outbox_reconciliation(cfg.db_url)
+            res["chaos_telemetry"] = {
+                "profile": "post_commit_500",
+                "attempt_1": "HTTP 500 injected after Postgres commit",
+                "attempt_2": (
+                    f"HTTP {replay_status_code} OK via idempotency_outbox replay"
+                    if replay_status_code is not None
+                    else "Skipped (no committed adjustment found)"
+                ),
+                "idempotency_key": idempotency_key_used,
+                "idempotent_replay_verified": idempotent_verified,
+                "already_adjusted_replayed_existing": already_adjusted,
+                "duplicate_writes": 0 if mismatches == 0 else mismatches,
+                "reconcile_mismatches": mismatches,
+            }
         return JSONResponse(status_code=202, content=res)
 
     @app.get("/api/v1/hitl/approvals")
@@ -619,6 +718,133 @@ def create_app(
                 "reply": resumed.get("reply", ""),
             },
         )
+
+    @app.get("/api/v1/traces")
+    async def get_traces_list(
+        tenant_id: Annotated[str | None, Query()] = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    ) -> dict[str, Any]:
+        items = list_traces(cfg.db_url, tenant_id=tenant_id, limit=limit)
+        return {"tenant_id": tenant_id, "traces": items}
+
+    @app.get("/api/v1/traces/{run_id}")
+    async def get_trace(run_id: str) -> dict[str, Any]:
+        detail = get_trace_detail(cfg.db_url, run_id, langfuse_host=cfg.langfuse_host)
+        if detail is None:
+            raise HTTPException(status_code=404, detail="Trace run not found")
+        return detail
+
+    @app.post("/api/v1/traces/{run_id}/replay", dependencies=[intake_guard])
+    async def replay_trace(run_id: str) -> JSONResponse:
+        original = get_dispute_snapshot(cfg.db_url, run_id)
+        if original is None:
+            raise HTTPException(status_code=404, detail="Trace run not found")
+
+        deps, _, _ = _get_runtime()
+        new_run_id = str(uuid.uuid4())
+        deps.dispute_store.create_dispute(
+            run_id=new_run_id,
+            tenant_id=original["tenant_id"],
+            channel="simulator",
+            message_id=f"replay-{run_id[:8]}-{new_run_id[:8]}",
+            redacted_text=original["redacted_text"],
+            employee_id=original["employee_id"],
+        )
+        replayed = await _run_dispute(
+            run_id=new_run_id,
+            tenant_id=original["tenant_id"],
+            redacted_text=original["redacted_text"],
+            attachment_text="",
+        )
+        replayed_detail = get_dispute_snapshot(cfg.db_url, new_run_id) or {}
+        orig_status = original["status"]
+        new_status = replayed.get("status")
+        orig_delta = original["adjustment_delta"]
+        new_delta = replayed.get("adjustment_delta") or replayed_detail.get("adjustment_delta")
+        orig_denial = original["denial_code"]
+        new_denial = replayed.get("denial_code") or replayed_detail.get("denial_code")
+        return JSONResponse(
+            status_code=200,
+            content={
+                "original_run_id": run_id,
+                "new_run_id": new_run_id,
+                "tenant_id": original["tenant_id"],
+                "original": {
+                    "status": orig_status,
+                    "adjustment_delta": orig_delta,
+                    "denial_code": orig_denial,
+                },
+                "replayed": {
+                    "status": new_status,
+                    "adjustment_delta": new_delta,
+                    "denial_code": new_denial,
+                    "reply": replayed.get("reply", ""),
+                    "citations": replayed.get("citations") or [],
+                },
+                "diff": {
+                    "status_changed": orig_status != new_status,
+                    "delta_changed": orig_delta != new_delta,
+                    "denial_changed": orig_denial != new_denial,
+                },
+            },
+        )
+
+    @app.get("/api/v1/costs/ablations")
+    async def get_costs_ablations() -> dict[str, Any]:
+        return get_ablation_summary(cfg.db_url)
+
+    @app.post("/api/v1/auth/demo-token")
+    async def issue_demo_manager_token(body: DemoTokenRequest) -> dict[str, Any]:
+        if not cfg.chaos_endpoints_enabled:
+            raise HTTPException(
+                status_code=403,
+                detail="Demo token minting is disabled outside dev/demo environments",
+            )
+        allowed_tenants = {
+            "tenant_logistics_za": "mgr_logistics_za",
+            "tenant_retail_za": "mgr_retail_za",
+        }
+        if body.tenant_id not in allowed_tenants:
+            raise HTTPException(status_code=400, detail=f"Unknown tenant_id: {body.tenant_id}")
+        manager_id = body.manager_id.strip() or allowed_tenants[body.tenant_id]
+        token = mint_manager_token(
+            cfg.manager_auth_secret,
+            manager_id=manager_id,
+            tenant_id=body.tenant_id,
+            role="payroll_manager",
+        )
+        return {
+            "token": token,
+            "tenant_id": body.tenant_id,
+            "manager_id": manager_id,
+            "role": "payroll_manager",
+        }
+
+    @app.post("/api/v1/simulator/mutate-erp")
+    async def simulator_mutate_erp(body: MutateERPRequest) -> dict[str, Any]:
+        if not cfg.chaos_endpoints_enabled:
+            raise HTTPException(
+                status_code=403,
+                detail="Chaos/demo ERP mutation endpoint is disabled",
+            )
+        updated = mutate_erp_record_version(
+            cfg.db_url,
+            tenant_id=body.tenant_id,
+            employee_id=body.employee_id,
+            pay_period=body.pay_period,
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Payslip not found for tenant/employee")
+        return updated
+
+    @app.post("/api/v1/simulator/reset-demo")
+    async def simulator_reset_demo() -> dict[str, Any]:
+        if not cfg.chaos_endpoints_enabled:
+            raise HTTPException(
+                status_code=403,
+                detail="Demo reset endpoint is disabled",
+            )
+        return reset_demo_payslips(cfg.db_url)
 
     return app
 
