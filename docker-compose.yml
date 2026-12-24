@@ -39,6 +39,8 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql://payboundary:payboundary@postgres:5432/payboundary}
       METERING_PROXY_URL: http://metering_proxy:8004
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-meta-llama/llama-4-scout-17b-16e-instruct}
       ERP_BASE_URL: http://chaos_proxy:8002
       MCP_SERVER_URL: http://mcp_server:8001
       HITL_ED25519_PRIVATE_KEY: ${HITL_ED25519_PRIVATE_KEY:-}

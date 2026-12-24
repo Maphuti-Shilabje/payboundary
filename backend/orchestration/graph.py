@@ -101,6 +101,8 @@ def build_dispute_graph(deps: OrchestratorDeps, checkpointer: Any) -> Any:
         extraction = await deps.extractor.extract(
             state.get("redacted_text", ""),
             state.get("attachment_text", ""),
+            run_id=state["run_id"],
+            tenant_id=state["tenant_id"],
         )
         return {
             "extraction": extraction.model_dump(mode="json"),

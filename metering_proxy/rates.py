@@ -45,6 +45,24 @@ RATE_CARD: dict[str, ModelRate] = {
         fresh_input_per_m=Decimal("0.11"),
         output_per_m=Decimal("0.34"),
     ),
+    "meta-llama/llama-4-scout-17b-16e-instruct": ModelRate(
+        provider="groq",
+        model="meta-llama/llama-4-scout-17b-16e-instruct",
+        fresh_input_per_m=Decimal("0.11"),
+        output_per_m=Decimal("0.34"),
+    ),
+    "llama-3.3-70b-versatile": ModelRate(
+        provider="groq",
+        model="llama-3.3-70b-versatile",
+        fresh_input_per_m=Decimal("0.59"),
+        output_per_m=Decimal("0.79"),
+    ),
+    "llama-3.1-8b-instant": ModelRate(
+        provider="groq",
+        model="llama-3.1-8b-instant",
+        fresh_input_per_m=Decimal("0.05"),
+        output_per_m=Decimal("0.08"),
+    ),
 }
 
 

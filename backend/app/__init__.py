@@ -59,6 +59,7 @@ from mcp_server.tokens import (
     load_public_key,
     mint_checkpoint_token,
 )
+from metering_proxy.pg_store import record_metering_event
 from mock_erp.store import PostgresERPStore
 
 
@@ -125,6 +126,14 @@ class AppSettings:
     )
     langfuse_host: str = field(
         default_factory=lambda: os.environ.get("LANGFUSE_HOST", "http://localhost:3001")
+    )
+    groq_api_key: str = field(
+        default_factory=lambda: os.environ.get("GROQ_API_KEY", "")
+    )
+    groq_model: str = field(
+        default_factory=lambda: os.environ.get(
+            "GROQ_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct"
+        )
     )
 
 
@@ -240,7 +249,15 @@ def create_app(
                 caller_token_secret=cfg.mcp_caller_token_secret,
             )
             deps = OrchestratorDeps(
-                extractor=DisputeExtractor(),
+                extractor=DisputeExtractor(
+                    groq_api_key=cfg.groq_api_key or None,
+                    groq_model=cfg.groq_model,
+                    metering_sink=(
+                        (lambda ev: record_metering_event(cfg.db_url, ev))
+                        if cfg.groq_api_key
+                        else None
+                    ),
+                ),
                 mcp_proxy=proxy,
                 calc_store=calcs,
                 hitl_store=hitl,
@@ -352,7 +369,11 @@ def create_app(
 
     @app.get("/health")
     async def health() -> dict[str, str]:
-        return {"status": "ok"}
+        return {
+            "status": "ok",
+            "llm_provider": "groq" if cfg.groq_api_key else "offline_deterministic",
+            "llm_model": cfg.groq_model if cfg.groq_api_key else "function_model",
+        }
 
     @app.get("/webhooks/whatsapp")
     async def verify_whatsapp_webhook(

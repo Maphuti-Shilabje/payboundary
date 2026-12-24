@@ -430,3 +430,72 @@ async def test_hitl_terminal_state_immutability_all_filter_and_sibling_supersede
     finally:
         cleanup_test_runs(pg_conn, run_ids)
         _restore(pg_conn, "PS-1002-2026-11", snap_1002)
+
+
+async def test_record_metering_event_persists_to_postgres_and_trace_api(
+    pg_conn: psycopg.Connection,
+) -> None:
+    from metering_proxy.pg_store import record_metering_event
+
+    priv_b64, pub_b64 = generate_ed25519_keypair()
+    settings = AppSettings(
+        db_url=TEST_DATABASE_URL,
+        mcp_caller_token_secret="mcp-meter-secret",
+        manager_auth_secret="mgr-meter-secret",
+        pii_vault_secret="vault-meter-secret",
+        hitl_private_key_b64=priv_b64,
+        hitl_public_key_b64=pub_b64,
+        groq_api_key="test-groq-key-health",
+    )
+    deps, vault = _build_deps(pg_conn, settings)
+    run_ids: list[str] = []
+
+    try:
+        async with AsyncPostgresSaver.from_conn_string(TEST_DATABASE_URL) as saver:
+            await saver.setup()
+            app = create_app(
+                settings=settings,
+                orchestrator_deps=deps,
+                vault_store=vault,
+                checkpointer=saver,
+            )
+            async with app.router.lifespan_context(app):
+                transport = httpx.ASGITransport(app=app)
+                async with httpx.AsyncClient(transport=transport, base_url="http://api") as client:
+                    h = (await client.get("/health")).json()
+                    assert h["llm_provider"] == "groq"
+
+                    r_inj = await client.post("/api/v1/simulator/scenarios/prompt_injection_pdf")
+                    run_id = r_inj.json()["run_id"]
+                    run_ids.append(run_id)
+
+                    record_metering_event(
+                        TEST_DATABASE_URL,
+                        {
+                            "run_id": run_id,
+                            "tenant_id": "tenant_logistics_za",
+                            "ablation_arm": "arm4_groq_scout",
+                            "provider": "groq",
+                            "model": "meta-llama/llama-4-scout-17b-16e-instruct",
+                            "router_tier": "tier1_scout",
+                            "step_number": 1,
+                            "fresh_input_tokens": 500,
+                            "cache_read_tokens": 0,
+                            "cache_write_tokens": 0,
+                            "output_tokens": 100,
+                            "proxy_billed_usd": "0.00008900",
+                            "latency_ms": 142,
+                            "breaker_tripped": False,
+                        },
+                    )
+
+                    detail = (await client.get(f"/api/v1/traces/{run_id}")).json()
+                    assert detail["otel_tags"]["ablation_arm"] == "arm4_groq_scout"
+                    assert detail["otel_tags"]["router_tier"] == "tier1_scout"
+                    assert detail["otel_tags"]["proxy_billed_usd"] == "0.000089"
+                    assert len(detail["metering_events"]) == 1
+
+                    cost = (await client.get("/api/v1/costs/ablations")).json()
+                    assert cost["live_metering_summary"]["total_events"] >= 1
+    finally:
+        cleanup_test_runs(pg_conn, run_ids)

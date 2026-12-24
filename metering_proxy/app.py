@@ -8,6 +8,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from metering_proxy.breakers import BreakerTrippedError, CircuitBreakerStore
+from metering_proxy.pg_store import record_metering_event
 from metering_proxy.rates import compute_cost_usd
 
 ANTHROPIC_UPSTREAM = "https://api.anthropic.com/v1/messages"
@@ -100,7 +101,7 @@ def create_app(
         except KeyError:
             billed_usd = Decimal("0.00000000")
 
-        store.record(
+        usage_state = store.record(
             x_run_id,
             billed_usd,
             {
@@ -118,6 +119,9 @@ def create_app(
                 "breaker_tripped": False,
             },
         )
+        db_url = os.environ.get("DATABASE_URL", "")
+        if db_url and usage_state.events:
+            record_metering_event(db_url, usage_state.events[-1])
         return JSONResponse(status_code=resp.status_code, content=data)
 
     return app
