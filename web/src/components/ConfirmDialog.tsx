@@ -7,7 +7,7 @@ interface ConfirmDialogProps {
   title: string;
   description: string;
   confirmLabel: string;
-  confirmTone?: "emerald" | "danger" | "primary";
+  confirmTone?: "primary" | "danger";
   reasonLabel?: string;
   reasonValue: string;
   onReasonChange: (v: string) => void;
@@ -24,7 +24,7 @@ export function ConfirmDialog({
   description,
   confirmLabel,
   confirmTone = "primary",
-  reasonLabel = "Decision reason (recorded in audit trail)",
+  reasonLabel = "Reason for the record",
   reasonValue,
   onReasonChange,
   reasonRequired = false,
@@ -41,33 +41,21 @@ export function ConfirmDialog({
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    if (open && !dialog.open) {
-      dialog.showModal();
-    } else if (!open && dialog.open) {
-      dialog.close();
-    }
+    if (open && !dialog.open) dialog.showModal();
+    else if (!open && dialog.open) dialog.close();
   }, [open]);
-
-  const confirmClass =
-    confirmTone === "emerald"
-      ? "btn btn-emerald"
-      : confirmTone === "danger"
-        ? "btn btn-danger"
-        : "btn btn-primary";
 
   return (
     <dialog
       ref={ref}
-      className="pb-dialog"
+      className="modal"
       aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
         if (!busy) onCancel();
       }}
       onClick={(e) => {
-        if (e.target === ref.current && !busy) {
-          onCancel();
-        }
+        if (e.target === ref.current && !busy) onCancel();
       }}
     >
       <form
@@ -78,37 +66,44 @@ export function ConfirmDialog({
           onConfirm();
         }}
       >
-        <div className="dialog-body">
-          <h1 id={titleId} className="dialog-title">
-            {title}
-          </h1>
-          <p style={{ margin: 0, fontSize: "0.88rem", color: "var(--ink-secondary)" }}>
-            {description}
-          </p>
+        <div className="modal-body">
+          <div>
+            <h1 id={titleId} className="modal-title">
+              {title}
+            </h1>
+            <p className="modal-desc" style={{ marginTop: 8 }}>
+              {description}
+            </p>
+          </div>
           {children}
           <div className="field">
-            <label htmlFor={reasonId}>{reasonLabel}</label>
+            <label className="label" htmlFor={reasonId}>
+              {reasonLabel}
+            </label>
             <textarea
               id={reasonId}
               className="textarea"
-              style={{ minHeight: "82px" }}
+              style={{ minHeight: 84 }}
               value={reasonValue}
               onChange={(e) => onReasonChange(e.target.value)}
               required={reasonRequired}
               aria-describedby={hintId}
-              placeholder="e.g. Verified signed depot timesheet against shift log"
             />
-            <span id={hintId} className="field-hint">
-              Stored with manager identity and checkpoint nonce in Postgres.
+            <span id={hintId} className="hint">
+              Stored with your name and the signed approval in the audit log.
             </span>
           </div>
         </div>
-        <div className="dialog-actions">
-          <button type="button" className="btn btn-ghost" onClick={onCancel} disabled={busy}>
+        <div className="modal-actions">
+          <button type="button" className="btn" onClick={onCancel} disabled={busy}>
             Cancel
           </button>
-          <button type="submit" className={confirmClass} disabled={busy}>
-            {busy ? "Processing…" : confirmLabel}
+          <button
+            type="submit"
+            className={`btn ${confirmTone === "danger" ? "btn-danger" : "btn-primary"}`}
+            disabled={busy}
+          >
+            {busy ? "Working…" : confirmLabel}
           </button>
         </div>
       </form>

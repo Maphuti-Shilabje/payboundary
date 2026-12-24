@@ -1,32 +1,44 @@
-import type { Metadata } from "next";
-import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Geist, Geist_Mono, Instrument_Serif } from "next/font/google";
 import "./globals.css";
 import { TenantProvider } from "@/components/TenantProvider";
 import { ConsoleShell } from "@/components/ConsoleShell";
 
-const plusJakarta = Plus_Jakarta_Sans({
+const geist = Geist({
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-sans",
+  variable: "--font-ui",
   display: "swap",
 });
 
-const jetbrainsMono = JetBrains_Mono({
+const geistMono = Geist_Mono({
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-mono",
+  variable: "--font-code",
+  display: "swap",
+});
+
+const instrumentSerif = Instrument_Serif({
+  subsets: ["latin"],
+  weight: "400",
+  variable: "--font-display",
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "PayBoundary — SA Payroll Operations Console",
+  title: "PayBoundary — Payroll Exceptions",
   description:
-    "Eval-gated South African payroll and statutory exception console (SARS 2026/2027 & BCEA s6(3)/s10/s16/s18).",
+    "Governed payroll exception handling for South African employers: SARS 2026/27 PAYE & UIF, BCEA s6(3), s10, s16 and s18.",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#f6f5f1",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}>
+    <html
+      lang="en-ZA"
+      className={`${geist.variable} ${geistMono.variable} ${instrumentSerif.variable}`}
+    >
       <body>
         <TenantProvider>
           <ConsoleShell>{children}</ConsoleShell>

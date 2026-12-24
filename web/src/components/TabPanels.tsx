@@ -5,7 +5,7 @@ import { useId, useRef } from "react";
 export interface TabItem {
   id: string;
   label: string;
-  badge?: number;
+  count?: number;
   content: React.ReactNode;
 }
 
@@ -23,16 +23,16 @@ export function TabPanels({
   const baseId = useId();
   const btnRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-  const handleKeyDown = (idx: number, e: React.KeyboardEvent<HTMLButtonElement>) => {
-    let nextIdx = -1;
-    if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
-    if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
-    if (e.key === "Home") nextIdx = 0;
-    if (e.key === "End") nextIdx = tabs.length - 1;
-    if (nextIdx >= 0) {
+  const onKey = (idx: number, e: React.KeyboardEvent<HTMLButtonElement>) => {
+    let next = -1;
+    if (e.key === "ArrowRight") next = (idx + 1) % tabs.length;
+    if (e.key === "ArrowLeft") next = (idx - 1 + tabs.length) % tabs.length;
+    if (e.key === "Home") next = 0;
+    if (e.key === "End") next = tabs.length - 1;
+    if (next >= 0) {
       e.preventDefault();
-      onChange(tabs[nextIdx].id);
-      btnRefs.current[nextIdx]?.focus();
+      onChange(tabs[next].id);
+      btnRefs.current[next]?.focus();
     }
   };
 
@@ -55,32 +55,25 @@ export function TabPanels({
               tabIndex={selected ? 0 : -1}
               className="tab-btn"
               onClick={() => onChange(tab.id)}
-              onKeyDown={(e) => handleKeyDown(idx, e)}
+              onKeyDown={(e) => onKey(idx, e)}
             >
               {tab.label}
-              {typeof tab.badge === "number" && (
-                <span className="pill" style={{ padding: "1px 7px", fontSize: "0.68rem" }}>
-                  {tab.badge}
-                </span>
-              )}
+              {typeof tab.count === "number" && <span className="tab-count">{tab.count}</span>}
             </button>
           );
         })}
       </div>
-      {tabs.map((tab) => {
-        const selected = tab.id === activeId;
-        return (
-          <div
-            key={tab.id}
-            role="tabpanel"
-            id={`${baseId}-panel-${tab.id}`}
-            aria-labelledby={`${baseId}-tab-${tab.id}`}
-            hidden={!selected}
-          >
-            {tab.content}
-          </div>
-        );
-      })}
+      {tabs.map((tab) => (
+        <div
+          key={tab.id}
+          role="tabpanel"
+          id={`${baseId}-panel-${tab.id}`}
+          aria-labelledby={`${baseId}-tab-${tab.id}`}
+          hidden={tab.id !== activeId}
+        >
+          {tab.content}
+        </div>
+      ))}
     </div>
   );
 }

@@ -5,14 +5,13 @@ import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
-  BookOpen,
   CheckCircle2,
+  ChevronRight,
   GitCompareArrows,
-  KeyRound,
+  Inbox,
   RefreshCw,
-  ShieldAlert,
   ShieldCheck,
-  XCircle,
+  X,
 } from "lucide-react";
 import {
   ApiError,
@@ -22,56 +21,65 @@ import {
   mutateErpRecord,
   rejectCheckpoint,
 } from "@/lib/api";
-import { formatTimestamp, formatZar, shortId, TENANTS } from "@/lib/format";
+import {
+  formatDateTime,
+  formatZar,
+  ruleLabel,
+  shortId,
+  tenantName,
+  TENANTS,
+} from "@/lib/format";
 import type { HITLApproval, StaleConflictResponse, TenantId } from "@/lib/types";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { StatusPill } from "./StatusPill";
 import { useTenant } from "./TenantProvider";
+import { Badge, EmptyState, PageHeader, RedactedText, StatusBadge } from "./ui";
 
-const STATUS_FILTERS = [
-  "PENDING",
-  "APPROVED",
-  "REJECTED",
-  "STALE_SUPERSEDED",
-  "ALL",
-] as const;
+const FILTERS: Array<{ value: string; label: string }> = [
+  { value: "PENDING", label: "Pending" },
+  { value: "APPROVED", label: "Approved" },
+  { value: "REJECTED", label: "Rejected" },
+  { value: "STALE_SUPERSEDED", label: "Superseded" },
+  { value: "ALL", label: "All" },
+];
 
 export function ApprovalsWorkbench() {
-  const { tenantId, token, managerId, apiOnline, refreshStatus } = useTenant();
-  const [filter, setFilter] = useState<(typeof STATUS_FILTERS)[number]>("PENDING");
+  const { tenantId, token, apiOnline, refreshStatus } = useTenant();
+  const tenantInfo = TENANTS[tenantId];
+
+  const [filter, setFilter] = useState("PENDING");
   const [approvals, setApprovals] = useState<HITLApproval[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ tone: "info" | "pos" | "warn"; title: string; body: string } | null>(null);
   const [staleConflict, setStaleConflict] = useState<StaleConflictResponse | null>(null);
   const [crossTenantProof, setCrossTenantProof] = useState<{
-    status: number;
     attemptedTenant: string;
     detail: string;
   } | null>(null);
 
   const [approveOpen, setApproveOpen] = useState(false);
   const [approveReason, setApproveReason] = useState(
-    "Verified overtime and Sunday roster against depot timesheet",
+    "Verified overtime and Sunday roster against signed depot timesheet",
   );
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("Shift unverified with depot supervisor");
 
-  const loadApprovals = useCallback(async () => {
+  const reload = useCallback(async () => {
     if (!token) return;
     setLoading(true);
     setError(null);
     try {
       const data = await listHitlApprovals(token, filter === "ALL" ? null : filter);
       setApprovals(data.approvals);
-      setSelectedId((prev) => {
-        if (prev && data.approvals.some((a) => a.checkpoint_id === prev)) return prev;
-        return data.approvals[0]?.checkpoint_id ?? null;
-      });
+      setSelectedId((prev) =>
+        prev && data.approvals.some((a) => a.checkpoint_id === prev)
+          ? prev
+          : data.approvals[0]?.checkpoint_id ?? null,
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load HITL approvals");
+      setError(err instanceof Error ? err.message : "Could not load approval queue.");
     } finally {
       setLoading(false);
     }
@@ -85,14 +93,15 @@ export function ApprovalsWorkbench() {
         const data = await listHitlApprovals(token, filter === "ALL" ? null : filter);
         if (!active) return;
         setApprovals(data.approvals);
-        setSelectedId((prev) => {
-          if (prev && data.approvals.some((a) => a.checkpoint_id === prev)) return prev;
-          return data.approvals[0]?.checkpoint_id ?? null;
-        });
+        setSelectedId((prev) =>
+          prev && data.approvals.some((a) => a.checkpoint_id === prev)
+            ? prev
+            : data.approvals[0]?.checkpoint_id ?? null,
+        );
         setError(null);
       } catch (err) {
         if (!active) return;
-        setError(err instanceof Error ? err.message : "Failed to load HITL approvals");
+        setError(err instanceof Error ? err.message : "Could not load approval queue.");
       }
     })();
     return () => {
@@ -102,7 +111,7 @@ export function ApprovalsWorkbench() {
 
   const selected = approvals.find((a) => a.checkpoint_id === selectedId) ?? null;
 
-  const handleConfirmApprove = async () => {
+  const handleApprove = async () => {
     if (!token || !selected) return;
     setBusy(true);
     setError(null);
@@ -118,26 +127,27 @@ export function ApprovalsWorkbench() {
       setApproveOpen(false);
       if (outcome.kind === "conflict") {
         setStaleConflict(outcome.data);
-        setNotice(
-          `HTTP 409 Conflict caught — checkpoint superseded. Fresh v${outcome.data.erp_record_version} checkpoint created.`,
-        );
         await refreshStatus();
-        await loadApprovals();
+        await reload();
         setSelectedId(outcome.data.checkpoint_id);
       } else {
         setStaleConflict(null);
-        setNotice(`Committed: ${outcome.data.reply}`);
+        setNotice({
+          tone: "pos",
+          title: "Adjustment committed",
+          body: outcome.data.reply,
+        });
         await refreshStatus();
-        await loadApprovals();
+        await reload();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Approval failed");
+      setError(err instanceof Error ? err.message : "Approval failed.");
     } finally {
       setBusy(false);
     }
   };
 
-  const handleConfirmReject = async () => {
+  const handleReject = async () => {
     if (!token || !selected) return;
     setBusy(true);
     setError(null);
@@ -145,405 +155,344 @@ export function ApprovalsWorkbench() {
     try {
       const res = await rejectCheckpoint(token, selected.checkpoint_id, rejectReason);
       setRejectOpen(false);
-      setNotice(`Rejected cleanly: ${res.reply}`);
+      setNotice({
+        tone: "info",
+        title: "Adjustment rejected",
+        body: res.reply,
+      });
       await refreshStatus();
-      await loadApprovals();
+      await reload();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Rejection failed");
+      setError(err instanceof Error ? err.message : "Rejection failed.");
     } finally {
       setBusy(false);
     }
   };
 
-  const handleSimulateConcurrentEdit = async () => {
+  const handleSimulateEdit = async () => {
     if (!selected) return;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       const res = await mutateErpRecord(selected.tenant_id, selected.employee_id);
-      setNotice(
-        `Simulated concurrent ERP edit: ${res.payslip_id} bumped to record_version v${res.record_version}. Approving the paused v${selected.erp_record_version} checkpoint will now trigger HTTP 409 Conflict.`,
-      );
+      setNotice({
+        tone: "warn",
+        title: "Concurrent payroll edit simulated",
+        body: `${res.payslip_id} is now at record v${res.record_version}. Approving the paused v${selected.erp_record_version} checkpoint will trigger HTTP 409 Conflict and recompute a fresh diff.`,
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "ERP mutation failed");
+      setError(err instanceof Error ? err.message : "Could not simulate ERP edit.");
     } finally {
       setBusy(false);
     }
   };
 
-  const handleCrossTenantTest = async () => {
+  const handleCrossTenantCheck = async () => {
     if (!selected) return;
-    const otherTenant: TenantId =
+    const other: TenantId =
       tenantId === "tenant_logistics_za" ? "tenant_retail_za" : "tenant_logistics_za";
     setBusy(true);
     setCrossTenantProof(null);
     setError(null);
     try {
-      const otherTok = await mintDemoToken(otherTenant);
+      const otherTok = await mintDemoToken(other);
       await approveCheckpoint(
         otherTok.token,
         selected.checkpoint_id,
         selected.erp_record_version,
-        "Cross-tenant isolation check",
+        "Cross-employer isolation check",
       );
-      setError("Unexpected success on cross-tenant check!");
+      setError("Unexpectedly succeeded on cross-employer approval attempt.");
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) {
         setCrossTenantProof({
-          status: 403,
-          attemptedTenant: otherTenant,
+          attemptedTenant: other,
           detail: err.message,
         });
       } else {
-        setError(err instanceof Error ? err.message : "Cross-tenant test failed");
+        setError(err instanceof Error ? err.message : "Isolation check failed.");
       }
     } finally {
       setBusy(false);
     }
   };
 
-  const diff = selected?.diff_payload || {};
-  const lineItems = [
-    {
-      label: "Base Pay",
-      computed: diff.base_pay,
-      delta: "0.00",
-    },
-    {
-      label: "Overtime Pay (BCEA s10 · 1.5×)",
-      computed: diff.overtime_pay,
-      delta: diff.overtime_delta,
-    },
-    {
-      label: "Sunday / Holiday Pay (s16 / s18)",
-      computed: diff.sunday_holiday_pay,
-      delta: diff.sunday_holiday_delta,
-    },
-    {
-      label: "Gross Pay",
-      computed: diff.gross_pay,
-      delta: diff.gross_delta,
-    },
-    {
-      label: "SARS 2026/27 PAYE",
-      computed: diff.paye,
-      delta: diff.paye_delta,
-    },
-    {
-      label: "UIF (1% · capped R177.12)",
-      computed: diff.uif,
-      delta: diff.uif_delta,
-    },
-    {
-      label: "Net Pay / Adjustment Delta",
-      computed: diff.net_pay,
-      delta: selected?.adjustment_delta,
-      highlight: true,
-    },
+  const diff = selected?.diff_payload ?? {};
+  const lines = [
+    { label: "Base salary", computed: diff.base_pay, delta: "0.00" },
+    { label: "Overtime pay (BCEA s10 · 1.5×)", computed: diff.overtime_pay, delta: diff.overtime_delta },
+    { label: "Sunday / holiday pay (s16 / s18)", computed: diff.sunday_holiday_pay, delta: diff.sunday_holiday_delta },
+    { label: "Gross remuneration", computed: diff.gross_pay, delta: diff.gross_delta },
+    { label: "PAYE withholding (SARS 2026/27)", computed: diff.paye, delta: diff.paye_delta },
+    { label: "UIF contribution (1%, capped R177.12)", computed: diff.uif, delta: diff.uif_delta },
+    { label: "Net pay & adjustment owed", computed: diff.net_pay, delta: selected?.adjustment_delta, total: true },
   ];
 
-  return (
-    <>
-      <header className="page-header">
-        <div>
-          <div className="page-eyebrow">View 2 · Durable HITL Checkpoints (&gt; R2,500)</div>
-          <h1 className="page-title">Manager Approval Queue</h1>
-          <p className="page-subtitle">
-            Tenant-authenticated queue of paused LangGraph checkpoints. Sign-off mints a single-use
-            Ed25519 checkpoint token (5-min TTL) verified outside the LLM by the MCP policy proxy.
-          </p>
-        </div>
-        <div className="header-actions">
-          <span className="pill pill-emerald mono">
-            <KeyRound size={12} aria-hidden="true" />
-            {managerId || "authenticating…"}
-          </span>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => void loadApprovals()}
-            disabled={loading || apiOnline === false}
-          >
-            <RefreshCw size={14} aria-hidden="true" />
-            Refresh
-          </button>
-        </div>
-      </header>
+  const visibleCitations = selected?.citations.slice(0, 3) ?? [];
+  const extraCitations = selected?.citations.slice(3) ?? [];
 
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "12px",
-        }}
-      >
-        <div className="chip-row" role="group" aria-label="Filter checkpoints by status">
-          {STATUS_FILTERS.map((st) => (
+  return (
+    <div className="page">
+      <PageHeader
+        crumbs={[tenantInfo.shortName, "Approvals"]}
+        title="Manager Approval Queue"
+        description="Adjustments exceeding R2,500 pause durably in PostgreSQL. Signing issues a single-use Ed25519 approval token (5-minute TTL) bound to the exact employee, amount, and record version."
+        actions={
+          <>
+            <Badge tone="brand">{tenantInfo.manager}</Badge>
             <button
-              key={st}
               type="button"
-              className="chip"
-              aria-pressed={filter === st}
-              onClick={() => setFilter(st)}
+              className="btn btn-sm"
+              onClick={() => void reload()}
+              disabled={loading || apiOnline === false}
             >
-              {st.replace(/_/g, " ")}
+              <RefreshCw size={14} aria-hidden="true" />
+              Refresh
+            </button>
+          </>
+        }
+      />
+
+      <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
+        <div className="segmented" role="group" aria-label="Filter approvals by status">
+          {FILTERS.map((f) => (
+            <button
+              key={f.value}
+              type="button"
+              aria-pressed={filter === f.value}
+              onClick={() => setFilter(f.value)}
+            >
+              {f.label}
             </button>
           ))}
         </div>
-        <span className="card-kicker">
-          Scope: <strong style={{ color: "var(--ink-primary)" }}>{TENANTS[tenantId].shortName}</strong>{" "}
-          ({approvals.length} shown)
+        <span className="hint">
+          {approvals.length} {approvals.length === 1 ? "item" : "items"} in {tenantInfo.shortName}
         </span>
       </div>
 
-      {notice && (
-        <div className="alert alert-cobalt" role="status" aria-live="polite">
-          <CheckCircle2 size={18} aria-hidden="true" />
-          <span>{notice}</span>
+      {error && (
+        <div className="notice crit" role="alert">
+          <AlertTriangle size={18} aria-hidden="true" />
+          <div>{error}</div>
+          <button type="button" className="icon-btn notice-dismiss" aria-label="Dismiss" onClick={() => setError(null)}>
+            <X size={15} />
+          </button>
         </div>
       )}
 
-      {error && (
-        <div className="alert alert-crimson" role="alert">
-          <AlertTriangle size={18} aria-hidden="true" />
-          <span>{error}</span>
+      {notice && (
+        <div className={`notice ${notice.tone}`} role="status" aria-live="polite">
+          <CheckCircle2 size={18} aria-hidden="true" />
+          <div>
+            <div className="notice-title">{notice.title}</div>
+            {notice.body}
+          </div>
+          <button type="button" className="icon-btn notice-dismiss" aria-label="Dismiss" onClick={() => setNotice(null)}>
+            <X size={15} />
+          </button>
         </div>
       )}
 
       {staleConflict && (
-        <div className="alert alert-amber" role="alert">
-          <GitCompareArrows size={20} aria-hidden="true" />
+        <div className="notice warn" role="alert">
+          <GitCompareArrows size={18} aria-hidden="true" />
           <div>
-            <strong style={{ display: "block", marginBottom: "2px" }}>
-              HTTP 409 Conflict — ERP Record Mutated While Paused
-            </strong>
-            <span>
-              {staleConflict.message} Superseded{" "}
-              <code className="mono">{shortId(staleConflict.superseded_checkpoint_id)}</code> and
-              recomputed checkpoint{" "}
-              <code className="mono">{shortId(staleConflict.checkpoint_id)}</code> at{" "}
-              <strong>v{staleConflict.erp_record_version}</strong> (delta{" "}
-              {formatZar(staleConflict.adjustment_delta, true)}). Fresh manager approval required.
-            </span>
+            <div className="notice-title">Payroll record changed during review (HTTP 409)</div>
+            {staleConflict.message} Superseded{" "}
+            <span className="code">{shortId(staleConflict.superseded_checkpoint_id)}</span> and created checkpoint{" "}
+            <span className="code">{shortId(staleConflict.checkpoint_id)}</span> at{" "}
+            <strong>v{staleConflict.erp_record_version}</strong> ({formatZar(staleConflict.adjustment_delta, true)}). Fresh sign-off is required.
           </div>
+          <button type="button" className="icon-btn notice-dismiss" aria-label="Dismiss" onClick={() => setStaleConflict(null)}>
+            <X size={15} />
+          </button>
         </div>
       )}
 
       {crossTenantProof && (
-        <div className="alert alert-emerald" role="status" aria-live="polite">
+        <div className="notice pos" role="status" aria-live="polite">
           <ShieldCheck size={18} aria-hidden="true" />
           <div>
-            <strong>INV-001 Cross-Tenant Isolation Verified (HTTP {crossTenantProof.status})</strong>
-            <div style={{ fontSize: "0.82rem" }}>
-              Bearer token scoped to <code className="mono">{crossTenantProof.attemptedTenant}</code>{" "}
-              was denied: &ldquo;{crossTenantProof.detail}&rdquo;. Zero ERP mutation occurred.
-            </div>
+            <div className="notice-title">Employer isolation verified (HTTP 403)</div>
+            A manager token scoped to <strong>{tenantName(crossTenantProof.attemptedTenant)}</strong> was denied: &ldquo;{crossTenantProof.detail}&rdquo;. Zero payroll writes occurred.
           </div>
+          <button type="button" className="icon-btn notice-dismiss" aria-label="Dismiss" onClick={() => setCrossTenantProof(null)}>
+            <X size={15} />
+          </button>
         </div>
       )}
 
-      <div className="approvals-grid">
-        <section className="card card-tight" aria-labelledby="queue-heading">
-          <div className="card-header">
-            <h2 id="queue-heading" className="card-title">
+      <div className="inbox">
+        <section className="panel" aria-labelledby="queue-title">
+          <div className="panel-head">
+            <h2 id="queue-title" className="panel-title">
               Checkpoints
             </h2>
-            <span className="card-kicker">{filter}</span>
+            <span className="hint">{FILTERS.find((f) => f.value === filter)?.label}</span>
           </div>
-
           {loading ? (
-            <div className="empty-state">Loading checkpoints…</div>
+            <EmptyState icon={<RefreshCw size={18} />} title="Loading queue…" />
           ) : approvals.length === 0 ? (
-            <div className="empty-state">
-              <CheckCircle2 size={24} color="var(--ink-muted)" aria-hidden="true" />
-              <div style={{ fontWeight: 600, color: "var(--ink-primary)" }}>No {filter.toLowerCase()} approvals</div>
-              <p style={{ margin: 0, fontSize: "0.82rem" }}>
-                Trigger &ldquo;BCEA Threshold Trap&rdquo; in the Simulator to pause a live R2,970+
-                adjustment for sign-off.
-              </p>
-              <Link href="/" className="btn btn-sm btn-primary">
-                Go to Simulator
-              </Link>
-            </div>
+            <EmptyState
+              icon={<Inbox size={20} />}
+              title={`No ${FILTERS.find((f) => f.value === filter)?.label.toLowerCase()} approvals`}
+              action={
+                <Link href="/" className="btn btn-sm btn-primary">
+                  Go to Intake
+                </Link>
+              }
+            >
+              Run the BCEA Threshold Trap in Intake to create a live approval checkpoint.
+            </EmptyState>
           ) : (
-            <div className="item-list">
+            <ul className="queue">
               {approvals.map((item) => (
-                <button
-                  key={item.checkpoint_id}
-                  type="button"
-                  className="list-row"
-                  aria-current={selected?.checkpoint_id === item.checkpoint_id ? "true" : undefined}
-                  onClick={() => {
-                    setSelectedId(item.checkpoint_id);
-                    setCrossTenantProof(null);
-                  }}
-                >
-                  <div className="list-row-top">
-                    <span className="mono" style={{ fontWeight: 700, fontSize: "0.86rem" }}>
-                      {item.employee_id}
-                    </span>
-                    <StatusPill status={item.status} />
-                  </div>
-                  <div
-                    className="tabular"
-                    style={{ fontSize: "1.12rem", fontWeight: 700, color: "var(--accent-amber)" }}
+                <li key={item.checkpoint_id}>
+                  <button
+                    type="button"
+                    className="queue-item"
+                    aria-current={selected?.checkpoint_id === item.checkpoint_id ? "true" : undefined}
+                    onClick={() => {
+                      setSelectedId(item.checkpoint_id);
+                      setCrossTenantProof(null);
+                    }}
                   >
-                    {formatZar(item.adjustment_delta, true)}
-                  </div>
-                  <div className="list-row-meta">
-                    <span>ETag v{item.erp_record_version}</span>
-                    <span>chk {shortId(item.checkpoint_id)}</span>
-                    <span>run {shortId(item.run_id)}</span>
-                  </div>
-                </button>
+                    <span className="queue-who">{item.employee_id}</span>
+                    <span className="queue-amt">{formatZar(item.adjustment_delta, true)}</span>
+                    <span className="queue-desc">
+                      {item.redacted_text || `Checkpoint ${shortId(item.checkpoint_id)}`}
+                    </span>
+                    <span className="queue-meta">
+                      <StatusBadge status={item.status} />
+                      <span>v{item.erp_record_version}</span>
+                      <span style={{ marginLeft: "auto" }}>{formatDateTime(item.created_at)}</span>
+                    </span>
+                  </button>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
         </section>
 
-        <section className="card" aria-labelledby="detail-heading">
+        <section className="panel" aria-labelledby="stmt-title">
           {!selected ? (
-            <div className="empty-state">
-              <ShieldAlert size={26} color="var(--ink-muted)" aria-hidden="true" />
-              <div>Select a checkpoint to inspect its statutory diff and citations.</div>
-            </div>
+            <EmptyState
+              icon={<Inbox size={22} />}
+              title="Select a checkpoint"
+            >
+              Choose an item from the queue to review its SARS 2026/27 &amp; BCEA statement and policy citations.
+            </EmptyState>
           ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
-              <div className="card-header" style={{ marginBottom: 0 }}>
+            <>
+              <div className="statement-head">
                 <div>
-                  <div className="mono" style={{ fontSize: "0.72rem", color: "var(--ink-muted)" }}>
-                    Checkpoint {selected.checkpoint_id}
+                  <div className="statement-kicker">
+                    <StatusBadge status={selected.status} />
+                    <span>Record v{selected.erp_record_version}</span>
+                    <span className="code">ref {shortId(selected.checkpoint_id)}</span>
                   </div>
-                  <h2 id="detail-heading" className="card-title" style={{ fontSize: "1.22rem", marginTop: "2px" }}>
-                    {selected.employee_id} · {formatZar(selected.adjustment_delta, true)}
+                  <h2 id="stmt-title" className="statement-name">
+                    {selected.employee_id}
                   </h2>
+                  <div className="statement-meta">
+                    <span>
+                      Employer <strong>{tenantName(selected.tenant_id)}</strong>
+                    </span>
+                    <span>
+                      Submitted <strong>{formatDateTime(selected.created_at)}</strong>
+                    </span>
+                    {selected.expires_at && (
+                      <span>
+                        Expires <strong>{formatDateTime(selected.expires_at)}</strong>
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
-                  <span className="pill pill-cobalt mono">ETag v{selected.erp_record_version}</span>
-                  <StatusPill status={selected.status} />
+                <div className="hero-amount">
+                  <div className="value">{formatZar(selected.adjustment_delta, true)}</div>
+                  <div className="caption">Net adjustment owed</div>
                 </div>
               </div>
 
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  gap: "10px",
-                  alignItems: "center",
-                  padding: "12px 14px",
-                  borderRadius: "var(--radius-md)",
-                  background: "var(--bg-inset)",
-                  border: "1px solid var(--border-subtle)",
-                }}
-              >
-                {selected.status === "PENDING" && (
+              <div className="decision-bar">
+                {selected.status === "PENDING" ? (
                   <>
                     <button
                       type="button"
-                      className="btn btn-emerald"
+                      className="btn btn-primary btn-lg"
                       disabled={busy}
                       onClick={() => setApproveOpen(true)}
                     >
-                      <CheckCircle2 size={16} aria-hidden="true" />
-                      Approve &amp; Mint Ed25519
+                      Approve &amp; sign adjustment
                     </button>
                     <button
                       type="button"
-                      className="btn btn-danger"
+                      className="btn btn-danger btn-lg"
                       disabled={busy}
                       onClick={() => setRejectOpen(true)}
                     >
-                      <XCircle size={16} aria-hidden="true" />
                       Reject
                     </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={busy}
-                      onClick={() => void handleSimulateConcurrentEdit()}
-                    >
-                      <GitCompareArrows size={14} aria-hidden="true" />
-                      Simulate 409 Edit
-                    </button>
                   </>
+                ) : (
+                  <span className="hint">
+                    {selected.decision_by
+                      ? `Decided by ${selected.decision_by}${selected.decision_reason ? ` — “${selected.decision_reason}”` : ""}`
+                      : "This checkpoint is no longer awaiting a decision."}
+                  </span>
                 )}
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  disabled={busy}
-                  onClick={() => void handleCrossTenantTest()}
-                >
-                  <ShieldCheck size={14} aria-hidden="true" />
-                  Verify Cross-Tenant 403
-                </button>
-                <Link
-                  href={`/traces?run_id=${selected.run_id}`}
-                  className="btn btn-sm btn-ghost"
-                  style={{ marginLeft: "auto" }}
-                >
-                  Trace
+                <span className="spacer" />
+                <Link href={`/traces?run_id=${selected.run_id}`} className="btn btn-sm btn-ghost">
+                  Audit trace
                   <ArrowRight size={13} aria-hidden="true" />
                 </Link>
               </div>
 
-              <div>
-                <h3 id="diff-table-caption" className="rail-section-label" style={{ padding: 0 }}>
-                  Deterministic SARS 2026/2027 &amp; BCEA Line-Item Diff
+              <div className="statement-section">
+                <h3 id="stmt-table-title" className="block-title">
+                  Statutory payroll statement
                 </h3>
-                <div
-                  className="table-region"
-                  tabIndex={0}
-                  role="region"
-                  aria-labelledby="diff-table-caption"
-                >
-                  <table className="data-table">
+                <div className="table-wrap" tabIndex={0} role="region" aria-labelledby="stmt-table-title">
+                  <table className="table">
                     <caption>
-                      Tax Year {diff.tax_year || "2026_2027"} · BCEA s6(3) eligible:{" "}
-                      {diff.bcea_eligible ? "YES" : "NO"} · Pure-Python Decimal output
+                      Tax year {diff.tax_year || "2026_2027"} · BCEA s6(3) eligible:{" "}
+                      {diff.bcea_eligible ? "Yes" : "No"} · Calculated in pure-Python Decimal
                     </caption>
                     <thead>
                       <tr>
-                        <th scope="col">Line Item</th>
-                        <th scope="col" className="num">Recomputed</th>
-                        <th scope="col" className="num">Delta</th>
+                        <th scope="col">Line item</th>
+                        <th scope="col" className="r">Recomputed</th>
+                        <th scope="col" className="r">Adjustment</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {lineItems.map((row) => (
-                        <tr key={row.label} className={row.highlight ? "highlight-row" : undefined}>
-                          <th scope="row" style={{ fontWeight: row.highlight ? 700 : 500 }}>
-                            {row.label}
-                          </th>
-                          <td data-label="Recomputed" className="num">
-                            {formatZar(row.computed)}
-                          </td>
-                          <td
-                            data-label="Delta"
-                            className="num"
-                            style={{
-                              color: row.highlight
-                                ? "var(--accent-amber)"
-                                : row.delta && Number(row.delta) > 0
-                                  ? "var(--accent-emerald)"
-                                  : "var(--ink-secondary)",
-                              fontWeight: row.highlight ? 700 : 500,
-                            }}
-                          >
-                            {formatZar(row.delta, true)}
-                          </td>
-                        </tr>
-                      ))}
+                      {lines.map((row) => {
+                        const d = Number(row.delta ?? 0);
+                        return (
+                          <tr key={row.label} className={row.total ? "total" : undefined}>
+                            <th scope="row">{row.label}</th>
+                            <td data-label="Recomputed" className="r">
+                              {formatZar(row.computed)}
+                            </td>
+                            <td
+                              data-label="Adjustment"
+                              className={`r ${!row.total && d > 0 ? "delta-pos" : !row.total && d === 0 ? "delta-zero" : ""}`}
+                            >
+                              {formatZar(row.delta, true)}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
                 {diff.rule_ids && diff.rule_ids.length > 0 && (
-                  <div className="chip-row" style={{ marginTop: "10px" }}>
+                  <div className="row" style={{ flexWrap: "wrap", gap: 6, marginTop: 14 }}>
                     {diff.rule_ids.map((r) => (
-                      <span key={r} className="pill pill-cobalt mono">
-                        {r}
+                      <span key={r} className="tag">
+                        {ruleLabel(r)}
                       </span>
                     ))}
                   </div>
@@ -551,44 +500,92 @@ export function ApprovalsWorkbench() {
               </div>
 
               {selected.redacted_text && (
-                <div>
-                  <div className="rail-section-label" style={{ padding: 0 }}>
-                    Redacted Intake Evidence ({selected.channel || "simulator"})
+                <div className="statement-section">
+                  <h3 className="block-title">
+                    Employee submission ({selected.channel || "simulator"})
+                  </h3>
+                  <div className="snapshot">
+                    <RedactedText text={selected.redacted_text} />
                   </div>
-                  <div className="redacted-box">{selected.redacted_text}</div>
                 </div>
               )}
 
-              <div>
-                <div className="rail-section-label" style={{ padding: 0 }}>
-                  <BookOpen size={11} style={{ verticalAlign: "-1px", marginRight: "5px" }} aria-hidden="true" />
-                  Verbatim Policy Citations
-                </div>
+              <div className="statement-section">
+                <h3 className="block-title">Legal basis</h3>
                 {selected.citations.length === 0 ? (
-                  <div className="field-hint">No policy citations attached to this checkpoint.</div>
+                  <p className="hint">No statutory citations attached to this checkpoint.</p>
                 ) : (
-                  <div className="citation-list">
-                    {selected.citations.map((cit) => (
-                      <article key={cit.chunk_id} className="citation-card">
-                        <div className="citation-meta">
-                          <strong style={{ color: "var(--ink-primary)" }}>{cit.section_ref}</strong>
-                          <span>{cit.chunk_id}</span>
-                          <span>effective {cit.effective_from}</span>
-                        </div>
-                        <p className="citation-excerpt">{cit.excerpt}</p>
-                      </article>
-                    ))}
-                  </div>
+                  <>
+                    <ul className="legal">
+                      {visibleCitations.map((cit) => (
+                        <li key={cit.chunk_id}>
+                          <div className="legal-ref">
+                            <strong>{cit.section_ref}</strong>
+                            <span>Effective {cit.effective_from}</span>
+                          </div>
+                          <p className="legal-text">{cit.excerpt}</p>
+                        </li>
+                      ))}
+                    </ul>
+                    {extraCitations.length > 0 && (
+                      <details className="disclosure" style={{ marginTop: 14 }}>
+                        <summary>
+                          <span>Show {extraCitations.length} more supporting clauses</span>
+                          <ChevronRight size={14} aria-hidden="true" />
+                        </summary>
+                        <ul className="legal" style={{ marginTop: 12 }}>
+                          {extraCitations.map((cit) => (
+                            <li key={cit.chunk_id}>
+                              <div className="legal-ref">
+                                <strong>{cit.section_ref}</strong>
+                                <span>Effective {cit.effective_from}</span>
+                              </div>
+                              <p className="legal-text">{cit.excerpt}</p>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </>
                 )}
               </div>
 
-              <div className="mono" style={{ fontSize: "0.72rem", color: "var(--ink-muted)" }}>
-                Created: {formatTimestamp(selected.created_at)}
-                {selected.expires_at ? ` · Expires: ${formatTimestamp(selected.expires_at)}` : ""}
-                {selected.decision_by ? ` · Decided by ${selected.decision_by}` : ""}
-                {selected.decision_reason ? ` — "${selected.decision_reason}"` : ""}
+              <div className="statement-section">
+                <h3 className="block-title">Live governance checks</h3>
+                <div className="assurance">
+                  <div className="assurance-card">
+                    <h4>Optimistic-lock protection (HTTP 409)</h4>
+                    <p>
+                      Bump the underlying payslip version in PostgreSQL, then approve to verify stale-write detection and automatic recomputation.
+                    </p>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={busy || selected.status !== "PENDING"}
+                      onClick={() => void handleSimulateEdit()}
+                    >
+                      <GitCompareArrows size={13} aria-hidden="true" />
+                      Simulate concurrent edit
+                    </button>
+                  </div>
+                  <div className="assurance-card">
+                    <h4>Employer isolation (HTTP 403)</h4>
+                    <p>
+                      Attempt to approve this checkpoint using a real signed manager token belonging to the other employer tenant.
+                    </p>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={busy}
+                      onClick={() => void handleCrossTenantCheck()}
+                    >
+                      <ShieldCheck size={13} aria-hidden="true" />
+                      Verify cross-employer 403
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
+            </>
           )}
         </section>
       </div>
@@ -597,46 +594,42 @@ export function ApprovalsWorkbench() {
         <>
           <ConfirmDialog
             open={approveOpen}
-            title={`Approve ${formatZar(selected.adjustment_delta, true)} for ${selected.employee_id}`}
-            description="Minting a single-use Ed25519 checkpoint token (5-minute TTL) binds this approval to the exact employee, amount, and ERP ETag version."
-            confirmLabel="Sign & Commit Adjustment"
-            confirmTone="emerald"
+            title={`Approve ${formatZar(selected.adjustment_delta, true)}?`}
+            description={`Signing mints a single-use Ed25519 token bound to ${selected.employee_id}, record v${selected.erp_record_version}, and this exact amount.`}
+            confirmLabel="Sign & commit"
+            confirmTone="primary"
             reasonValue={approveReason}
             onReasonChange={setApproveReason}
             busy={busy}
             onCancel={() => setApproveOpen(false)}
-            onConfirm={() => void handleConfirmApprove()}
+            onConfirm={() => void handleApprove()}
           >
-            <div className="otel-grid">
-              <div className="otel-tile">
-                <div className="otel-key">expected_record_version</div>
-                <div className="otel-val">v{selected.erp_record_version}</div>
-              </div>
-              <div className="otel-tile">
-                <div className="otel-key">adjustment_delta</div>
-                <div className="otel-val tabular" style={{ color: "var(--accent-emerald)" }}>
-                  {formatZar(selected.adjustment_delta, true)}
-                </div>
-              </div>
-            </div>
+            <dl className="ledger">
+              <dt>Employee</dt>
+              <dd>{selected.employee_id}</dd>
+              <dt>Expected payroll version</dt>
+              <dd>v{selected.erp_record_version}</dd>
+              <dt className="total">Net adjustment</dt>
+              <dd className="total">{formatZar(selected.adjustment_delta, true)}</dd>
+            </dl>
           </ConfirmDialog>
 
           <ConfirmDialog
             open={rejectOpen}
-            title={`Reject checkpoint for ${selected.employee_id}`}
-            description="Marks this checkpoint REJECTED, writes an audit event, and exits LangGraph with zero ERP writes."
-            confirmLabel="Reject Adjustment"
+            title={`Reject ${selected.employee_id} adjustment?`}
+            description="Marks the checkpoint rejected, records your reason in the audit log, and exits with zero payroll changes."
+            confirmLabel="Reject adjustment"
             confirmTone="danger"
-            reasonLabel="Rejection reason (required)"
+            reasonLabel="Reason for rejection (required)"
             reasonRequired
             reasonValue={rejectReason}
             onReasonChange={setRejectReason}
             busy={busy}
             onCancel={() => setRejectOpen(false)}
-            onConfirm={() => void handleConfirmReject()}
+            onConfirm={() => void handleReject()}
           />
         </>
       )}
-    </>
+    </div>
   );
 }

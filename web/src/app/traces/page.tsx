@@ -3,7 +3,13 @@ import { TracesWorkbench } from "@/components/TracesWorkbench";
 
 export default function TracesPage() {
   return (
-    <Suspense fallback={<div className="empty-state">Loading trace dashboard…</div>}>
+    <Suspense
+      fallback={
+        <div className="page">
+          <div className="empty">Loading assurance dashboard…</div>
+        </div>
+      }
+    >
       <TracesWorkbench />
     </Suspense>
   );

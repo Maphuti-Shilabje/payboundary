@@ -3,62 +3,33 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import {
-  Activity,
-  CheckCircle2,
-  ClipboardCheck,
-  Menu,
-  MessageSquareCode,
-  RotateCcw,
-  X,
-} from "lucide-react";
-import { API_BASE_URL, resetDemoPayslips } from "@/lib/api";
+import { Check, Inbox, LineChart, Menu, MessagesSquare, RotateCcw, X } from "lucide-react";
+import { resetDemoPayslips } from "@/lib/api";
 import { TENANTS } from "@/lib/format";
 import type { TenantId } from "@/lib/types";
 import { useTenant } from "./TenantProvider";
 
-function BrandEmblem() {
+function BrandMark() {
   return (
-    <svg
-      className="brand-mark"
-      viewBox="0 0 36 36"
-      fill="none"
-      aria-hidden="true"
-    >
-      <rect width="36" height="36" rx="9" fill="#141C26" stroke="#2D3C4E" />
-      <path
-        d="M18 6.5L27 10.6V18.1C27 23.8 23.2 28.4 18 29.8C12.8 28.4 9 23.8 9 18.1V10.6L18 6.5Z"
-        fill="#1B2635"
-        stroke="#E5A93B"
-        strokeWidth="1.6"
-      />
-      <path
-        d="M13 18.2L16.3 21.5L23.2 14.5"
-        stroke="#2EC27E"
-        strokeWidth="2.1"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+    <svg className="brand-mark" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+      <rect width="28" height="28" rx="7" fill="#0F3D33" />
+      <path d="M8 7.5h7.2a4.3 4.3 0 0 1 0 8.6H11v4.4" stroke="#F3EBDD" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M17.5 20.5h3" stroke="#C9A35B" strokeWidth="2" strokeLinecap="round" />
     </svg>
   );
 }
 
 export function ConsoleShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { tenantId, setTenantId, apiOnline, managerId, pendingCount, refreshStatus } = useTenant();
+  const { tenantId, setTenantId, apiOnline, pendingCount, refreshStatus } = useTenant();
   const [menuOpen, setMenuOpen] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
   const [resetMsg, setResetMsg] = useState<string | null>(null);
 
-  const navItems = [
-    { href: "/", label: "Dispute Simulator", icon: MessageSquareCode },
-    {
-      href: "/approvals",
-      label: "HITL Approvals",
-      icon: ClipboardCheck,
-      badge: pendingCount > 0 ? pendingCount : undefined,
-    },
-    { href: "/traces", label: "Traces & Ablations", icon: Activity },
+  const nav = [
+    { href: "/", label: "Intake", icon: MessagesSquare },
+    { href: "/approvals", label: "Approvals", icon: Inbox, count: pendingCount },
+    { href: "/traces", label: "Assurance", icon: LineChart },
   ];
 
   const handleReset = async () => {
@@ -67,55 +38,75 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
     try {
       await resetDemoPayslips();
       await refreshStatus();
-      setResetMsg("Payslips reset (audit log kept)");
-      setTimeout(() => setResetMsg(null), 4000);
+      setResetMsg("Demo payslips restored. Audit history kept.");
     } catch {
-      setResetMsg("Reset unavailable");
+      setResetMsg("Reset is unavailable right now.");
     } finally {
       setResetBusy(false);
     }
   };
 
   return (
-    <div className="console-shell">
-      <header className="mobile-header">
-        <div className="brand-lockup" style={{ padding: 0 }}>
-          <BrandEmblem />
-          <div>
-            <div className="brand-name">PayBoundary</div>
-            <div className="brand-sub">SARS 2026/27 · BCEA</div>
-          </div>
+    <div className="shell">
+      <header className="mobile-bar">
+        <div className="row" style={{ gap: 10 }}>
+          <BrandMark />
+          <span className="brand-word">PayBoundary</span>
         </div>
         <button
           type="button"
           className="btn btn-sm btn-ghost"
           aria-expanded={menuOpen}
-          aria-controls="console-sidebar"
+          aria-controls="sidebar"
           onClick={() => setMenuOpen((o) => !o)}
         >
           {menuOpen ? <X size={16} aria-hidden="true" /> : <Menu size={16} aria-hidden="true" />}
-          {menuOpen ? "Close" : "Menu"}
+          Menu
         </button>
       </header>
 
-      <aside
-        id="console-sidebar"
-        className={`console-rail ${menuOpen ? "" : "mobile-collapsed"}`}
-      >
-        <div className="brand-lockup">
-          <BrandEmblem />
-          <div>
-            <div className="brand-name">PayBoundary</div>
-            <div className="brand-sub">SARS 2026/27 · BCEA</div>
+      <aside id="sidebar" className={`sidebar ${menuOpen ? "" : "collapsed"}`}>
+        <div className="brand">
+          <BrandMark />
+          <span className="brand-word">PayBoundary</span>
+          <span className="brand-env">Demo</span>
+        </div>
+
+        <div className="side-group">
+          <p className="side-label" id="ws-label">
+            Employer
+          </p>
+          <div className="workspace" role="group" aria-labelledby="ws-label">
+            {(Object.keys(TENANTS) as TenantId[]).map((id) => {
+              const t = TENANTS[id];
+              const active = tenantId === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className="workspace-opt"
+                  aria-pressed={active}
+                  onClick={() => setTenantId(id)}
+                >
+                  <span className="avatar" style={{ background: t.color }} aria-hidden="true">
+                    {t.initials}
+                  </span>
+                  <span style={{ minWidth: 0, flex: 1 }}>
+                    <span className="workspace-name">{t.shortName}</span>
+                    <span className="workspace-sub">{t.sector}</span>
+                  </span>
+                  {active && <Check size={15} color="var(--brand)" aria-hidden="true" />}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        <div>
-          <div className="rail-section-label">Operations Console</div>
-          <nav className="primary-nav" aria-label="Primary">
-            {navItems.map((item) => {
-              const active =
-                item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+        <div className="side-group">
+          <p className="side-label">Workspace</p>
+          <nav className="nav" aria-label="Primary">
+            {nav.map((item) => {
+              const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
               const Icon = item.icon;
               return (
                 <Link
@@ -125,91 +116,52 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
                   aria-current={active ? "page" : undefined}
                   onClick={() => setMenuOpen(false)}
                 >
-                  <span className="nav-link-inner">
-                    <Icon size={17} aria-hidden="true" />
-                    <span>{item.label}</span>
-                  </span>
-                  {item.badge !== undefined && (
-                    <span className="nav-badge" aria-label={`${item.badge} pending approvals`}>
-                      {item.badge}
+                  <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
+                  {item.label}
+                  {item.count ? (
+                    <span className="nav-count" aria-label={`${item.count} awaiting approval`}>
+                      {item.count}
                     </span>
-                  )}
+                  ) : null}
                 </Link>
               );
             })}
           </nav>
         </div>
 
-        <div>
-          <div className="rail-section-label">Active Tenant Scope</div>
-          <div className="tenant-switcher" role="group" aria-label="Select active employer tenant">
-            {(Object.keys(TENANTS) as TenantId[]).map((id) => {
-              const t = TENANTS[id];
-              const active = tenantId === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  className="tenant-option"
-                  aria-pressed={active}
-                  onClick={() => setTenantId(id)}
-                >
-                  <span className="tenant-option-title">
-                    <span>{t.shortName}</span>
-                    {active && <CheckCircle2 size={14} color="var(--accent-cobalt)" aria-hidden="true" />}
-                  </span>
-                  <span className="tenant-option-id">{t.id}</span>
-                </button>
-              );
-            })}
+        <div className="side-foot">
+          <div className="sys-status">
+            <span
+              className={`dot ${apiOnline === true ? "pos" : apiOnline === false ? "crit" : "warn"}`}
+              aria-hidden="true"
+            />
+            {apiOnline === true
+              ? "All systems operational"
+              : apiOnline === false
+                ? "Backend unreachable"
+                : "Connecting…"}
           </div>
-        </div>
-
-        <div className="rail-footer">
-          <div className="rail-status-card">
-            <div className="status-dot-row">
-              <span
-                className={`status-dot ${
-                  apiOnline === true ? "ok" : apiOnline === false ? "down" : "loading"
-                }`}
-                aria-hidden="true"
-              />
-              <span>
-                {apiOnline === true
-                  ? "API & Postgres Online"
-                  : apiOnline === false
-                    ? "API Offline"
-                    : "Connecting…"}
-              </span>
-            </div>
-            <div className="mono" style={{ fontSize: "0.68rem", color: "var(--ink-muted)" }}>
-              {API_BASE_URL}
-            </div>
-            {managerId && (
-              <div className="mono" style={{ fontSize: "0.68rem", color: "var(--accent-emerald)" }}>
-                Auth: {managerId}
-              </div>
-            )}
-          </div>
-
+          <p className="side-meta">
+            SARS 2026/27 tax tables
+            <br />
+            BCEA threshold R269,600.90 p.a.
+          </p>
           <button
             type="button"
-            className="btn btn-sm btn-ghost"
+            className="link-btn"
             onClick={handleReset}
             disabled={resetBusy || apiOnline === false}
           >
-            <RotateCcw size={14} aria-hidden="true" />
-            {resetBusy ? "Resetting…" : "Reset Synthetic ERP"}
+            <RotateCcw size={12} aria-hidden="true" />
+            {resetBusy ? "Restoring…" : "Restore demo payslips"}
           </button>
-          {resetMsg && (
-            <div role="status" aria-live="polite" style={{ fontSize: "0.72rem", color: "var(--accent-emerald)", textAlign: "center" }}>
-              {resetMsg}
-            </div>
-          )}
+          <p role="status" aria-live="polite" className="side-meta" style={{ minHeight: 0 }}>
+            {resetMsg}
+          </p>
         </div>
       </aside>
 
-      <main className="console-main">{children}</main>
+      <main className="main">{children}</main>
     </div>
   );
 }
