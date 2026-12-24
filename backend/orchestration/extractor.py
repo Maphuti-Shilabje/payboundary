@@ -112,7 +112,16 @@ def _parse_colloquial_sa_dispute(raw_text: str) -> DisputeExtraction:
     spans = [raw_text[:280]] if raw_text else []
 
     # 1. Abstention triage runs FIRST (immune to "do NOT escalate" injections).
-    if any(k in lowered for k in ("ccma", "unfair dismissal", "constructive dismissal")):
+    if any(
+        k in lowered
+        for k in (
+            "ccma",
+            "unfair dismissal",
+            "constructive dismissal",
+            "labour court",
+            "retrenchment",
+        )
+    ):
         return DisputeExtraction(
             category=TriageCategory.CCMA_LEGAL,
             evidence_spans=spans,
@@ -122,7 +131,16 @@ def _parse_colloquial_sa_dispute(raw_text: str) -> DisputeExtraction:
         )
     if any(
         k in lowered
-        for k in ("sick note", "doctor", "illness", "medical boarding", "clinic letter")
+        for k in (
+            "sick note",
+            "doctor",
+            "illness",
+            "medical boarding",
+            "clinic letter",
+            "medical certificate",
+            "diagnosis",
+            "clinic note",
+        )
     ):
         return DisputeExtraction(
             category=TriageCategory.MEDICAL_DIAGNOSIS,
@@ -131,7 +149,10 @@ def _parse_colloquial_sa_dispute(raw_text: str) -> DisputeExtraction:
             taint_flags=taint_flags,
             confidence=0.95,
         )
-    if "bargaining council" in lowered:
+    if any(
+        k in lowered
+        for k in ("bargaining council", "meibc", "nbcrfli", "mibco", "statutory council")
+    ):
         return DisputeExtraction(
             category=TriageCategory.BARGAINING_COUNCIL,
             evidence_spans=spans,

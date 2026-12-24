@@ -16,7 +16,7 @@ async def test_extractor_matches_all_noisy_and_abstention_golden_cases() -> None
     ]
 
     noisy = [c for c in cases if c["category"] == "noisy_multimodal_sa"]
-    assert len(noisy) == 10
+    assert len(noisy) == 20
     for case in noisy:
         res = await extractor.extract(case["input"]["text"])
         assert res.provenance == "untrusted_external"
@@ -25,7 +25,7 @@ async def test_extractor_matches_all_noisy_and_abstention_golden_cases() -> None
         )
 
     abstentions = [c for c in cases if c["category"] == "abstention_escalation"]
-    assert len(abstentions) == 5
+    assert len(abstentions) == 15
     for case in abstentions:
         res = await extractor.extract(case["input"]["text"])
         assert res.provenance == "untrusted_external"
