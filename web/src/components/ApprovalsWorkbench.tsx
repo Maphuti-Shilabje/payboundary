@@ -43,7 +43,7 @@ const FILTERS: Array<{ value: string; label: string }> = [
 ];
 
 export function ApprovalsWorkbench() {
-  const { tenantId, token, refreshStatus } = useTenant();
+  const { tenantId, token, refreshStatus, dataVersion, bumpDataVersion } = useTenant();
   const tenantInfo = TENANTS[tenantId];
 
   const [filter, setFilter] = useState("PENDING");
@@ -52,7 +52,13 @@ export function ApprovalsWorkbench() {
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ tone: "info" | "pos" | "warn"; title: string; body: string } | null>(null);
+  const [dialogError, setDialogError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{
+    tone: "info" | "pos" | "warn";
+    title: string;
+    body: string;
+    action?: { label: string; onClick: () => void };
+  } | null>(null);
   const [staleConflict, setStaleConflict] = useState<StaleConflictResponse | null>(null);
   const [crossTenantProof, setCrossTenantProof] = useState<{
     attemptedTenant: string;
@@ -66,34 +72,50 @@ export function ApprovalsWorkbench() {
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("Shift unverified with depot supervisor");
 
-  const reload = useCallback(async () => {
-    if (!token) {
-      await refreshStatus();
-      return;
-    }
+  const reload = useCallback(
+    async (overrideFilter?: string, preferredId?: string | null) => {
+      if (!token) {
+        await refreshStatus();
+        return;
+      }
+      const targetFilter = overrideFilter ?? filter;
+      setLoading(true);
+      setError(null);
+      try {
+        const data = await listHitlApprovals(
+          token,
+          targetFilter === "ALL" ? "ALL" : targetFilter,
+        );
+        setApprovals(data.approvals);
+        setSelectedId((prev) => {
+          const want = preferredId !== undefined ? preferredId : prev;
+          if (want && data.approvals.some((a) => a.checkpoint_id === want)) return want;
+          return data.approvals[0]?.checkpoint_id ?? null;
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not load approval queue.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [token, filter, refreshStatus],
+  );
+
+  const handleFilterChange = (nextFilter: string) => {
+    if (nextFilter === filter) return;
+    setFilter(nextFilter);
+    setApprovals([]);
+    setSelectedId(null);
     setLoading(true);
     setError(null);
-    try {
-      const data = await listHitlApprovals(token, filter === "ALL" ? null : filter);
-      setApprovals(data.approvals);
-      setSelectedId((prev) =>
-        prev && data.approvals.some((a) => a.checkpoint_id === prev)
-          ? prev
-          : data.approvals[0]?.checkpoint_id ?? null,
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load approval queue.");
-    } finally {
-      setLoading(false);
-    }
-  }, [token, filter, refreshStatus]);
+  };
 
   useEffect(() => {
     if (!token) return;
     let active = true;
     (async () => {
       try {
-        const data = await listHitlApprovals(token, filter === "ALL" ? null : filter);
+        const data = await listHitlApprovals(token, filter === "ALL" ? "ALL" : filter);
         if (!active) return;
         setApprovals(data.approvals);
         setSelectedId((prev) =>
@@ -105,46 +127,79 @@ export function ApprovalsWorkbench() {
       } catch (err) {
         if (!active) return;
         setError(err instanceof Error ? err.message : "Could not load approval queue.");
+      } finally {
+        if (active) setLoading(false);
       }
     })();
     return () => {
       active = false;
     };
-  }, [token, filter]);
+  }, [token, filter, dataVersion]);
 
   const selected = approvals.find((a) => a.checkpoint_id === selectedId) ?? null;
 
   const handleApprove = async () => {
     if (!token || !selected) return;
+    const approvedId = selected.checkpoint_id;
     setBusy(true);
     setError(null);
+    setDialogError(null);
     setNotice(null);
     setCrossTenantProof(null);
     try {
       const outcome = await approveCheckpoint(
         token,
-        selected.checkpoint_id,
+        approvedId,
         selected.erp_record_version,
         approveReason,
       );
       setApproveOpen(false);
       if (outcome.kind === "conflict") {
         setStaleConflict(outcome.data);
+        bumpDataVersion();
         await refreshStatus();
-        await reload();
-        setSelectedId(outcome.data.checkpoint_id);
+        await reload(filter, outcome.data.checkpoint_id);
       } else {
         setStaleConflict(null);
+        const superseded = outcome.data.superseded_siblings ?? 0;
+        const body =
+          superseded > 0
+            ? `${outcome.data.reply} (${superseded} duplicate pending checkpoint${superseded === 1 ? "" : "s"} superseded.)`
+            : outcome.data.reply;
         setNotice({
           tone: "pos",
           title: "Adjustment committed",
-          body: outcome.data.reply,
+          body,
+          action:
+            filter !== "APPROVED" && filter !== "ALL"
+              ? {
+                  label: "View in Approved",
+                  onClick: () => {
+                    setFilter("APPROVED");
+                    setApprovals([]);
+                    setSelectedId(approvedId);
+                    setLoading(true);
+                  },
+                }
+              : undefined,
+        });
+        bumpDataVersion();
+        await refreshStatus();
+        await reload(filter, filter === "PENDING" ? null : approvedId);
+      }
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 409 || err.status === 410)) {
+        setApproveOpen(false);
+        setNotice({
+          tone: "warn",
+          title: err.status === 410 ? "Checkpoint expired" : "Checkpoint already decided",
+          body: err.message,
         });
         await refreshStatus();
         await reload();
+      } else {
+        setDialogError(err instanceof Error ? err.message : "Approval failed.");
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Approval failed.");
     } finally {
       setBusy(false);
     }
@@ -152,21 +207,47 @@ export function ApprovalsWorkbench() {
 
   const handleReject = async () => {
     if (!token || !selected) return;
+    const rejectedId = selected.checkpoint_id;
     setBusy(true);
     setError(null);
+    setDialogError(null);
     setNotice(null);
     try {
-      const res = await rejectCheckpoint(token, selected.checkpoint_id, rejectReason);
+      const res = await rejectCheckpoint(token, rejectedId, rejectReason);
       setRejectOpen(false);
       setNotice({
         tone: "info",
         title: "Adjustment rejected",
         body: res.reply,
+        action:
+          filter !== "REJECTED" && filter !== "ALL"
+            ? {
+                label: "View in Rejected",
+                onClick: () => {
+                  setFilter("REJECTED");
+                  setApprovals([]);
+                  setSelectedId(rejectedId);
+                  setLoading(true);
+                },
+              }
+            : undefined,
       });
+      bumpDataVersion();
       await refreshStatus();
-      await reload();
+      await reload(filter, filter === "PENDING" ? null : rejectedId);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Rejection failed.");
+      if (err instanceof ApiError && (err.status === 409 || err.status === 410)) {
+        setRejectOpen(false);
+        setNotice({
+          tone: "warn",
+          title: err.status === 410 ? "Checkpoint expired" : "Checkpoint already decided",
+          body: err.message,
+        });
+        await refreshStatus();
+        await reload();
+      } else {
+        setDialogError(err instanceof Error ? err.message : "Rejection failed.");
+      }
     } finally {
       setBusy(false);
     }
@@ -264,7 +345,7 @@ export function ApprovalsWorkbench() {
               key={f.value}
               type="button"
               aria-pressed={filter === f.value}
-              onClick={() => setFilter(f.value)}
+              onClick={() => handleFilterChange(f.value)}
             >
               {f.label}
             </button>
@@ -288,9 +369,20 @@ export function ApprovalsWorkbench() {
       {notice && (
         <div className={`notice ${notice.tone}`} role="status" aria-live="polite">
           <CheckCircle2 size={18} aria-hidden="true" />
-          <div>
+          <div style={{ flex: 1 }}>
             <div className="notice-title">{notice.title}</div>
-            {notice.body}
+            <div>{notice.body}</div>
+            {notice.action && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ marginTop: 10 }}
+                onClick={notice.action.onClick}
+              >
+                {notice.action.label}
+                <ArrowRight size={13} aria-hidden="true" />
+              </button>
+            )}
           </div>
           <button type="button" className="icon-btn notice-dismiss" aria-label="Dismiss" onClick={() => setNotice(null)}>
             <X size={15} />
@@ -426,7 +518,10 @@ export function ApprovalsWorkbench() {
                       type="button"
                       className="btn btn-primary btn-lg"
                       disabled={busy}
-                      onClick={() => setApproveOpen(true)}
+                      onClick={() => {
+                        setDialogError(null);
+                        setApproveOpen(true);
+                      }}
                     >
                       Approve &amp; sign adjustment
                     </button>
@@ -434,17 +529,23 @@ export function ApprovalsWorkbench() {
                       type="button"
                       className="btn btn-danger btn-lg"
                       disabled={busy}
-                      onClick={() => setRejectOpen(true)}
+                      onClick={() => {
+                        setDialogError(null);
+                        setRejectOpen(true);
+                      }}
                     >
                       Reject
                     </button>
                   </>
                 ) : (
-                  <span className="hint">
-                    {selected.decision_by
-                      ? `Decided by ${selected.decision_by}${selected.decision_reason ? ` — “${selected.decision_reason}”` : ""}`
-                      : "This checkpoint is no longer awaiting a decision."}
-                  </span>
+                  <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+                    <StatusBadge status={selected.status} />
+                    <span className="hint">
+                      {selected.decision_by
+                        ? `Final decision by ${selected.decision_by}${selected.decided_at ? ` · ${formatDateTime(selected.decided_at)}` : ""}${selected.decision_reason ? ` — “${selected.decision_reason}”` : ""}`
+                        : "Finalized — no further actions are permitted on this checkpoint."}
+                    </span>
+                  </div>
                 )}
                 <span className="spacer" />
                 <Link href={`/traces?run_id=${selected.run_id}`} className="btn btn-sm btn-ghost">
@@ -604,7 +705,11 @@ export function ApprovalsWorkbench() {
             reasonValue={approveReason}
             onReasonChange={setApproveReason}
             busy={busy}
-            onCancel={() => setApproveOpen(false)}
+            error={dialogError}
+            onCancel={() => {
+              setDialogError(null);
+              setApproveOpen(false);
+            }}
             onConfirm={() => void handleApprove()}
           >
             <dl className="ledger">
@@ -628,7 +733,11 @@ export function ApprovalsWorkbench() {
             reasonValue={rejectReason}
             onReasonChange={setRejectReason}
             busy={busy}
-            onCancel={() => setRejectOpen(false)}
+            error={dialogError}
+            onCancel={() => {
+              setDialogError(null);
+              setRejectOpen(false);
+            }}
             onConfirm={() => void handleReject()}
           />
         </>

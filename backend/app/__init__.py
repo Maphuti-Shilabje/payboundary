@@ -1,3 +1,4 @@
+import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -217,6 +218,7 @@ def create_app(
     )
 
     runtime: dict[str, Any] = {}
+    checkpoint_locks: dict[str, asyncio.Lock] = {}
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -588,8 +590,18 @@ def create_app(
     ) -> dict[str, Any]:
         manager = _extract_manager(cfg, authorization)
         deps, _, _ = _get_runtime()
-        items = deps.hitl_store.list_approvals(manager.tenant_id, status=status)
+        normalized = None if status is not None and status.strip().upper() == "ALL" else status
+        items = deps.hitl_store.list_approvals(manager.tenant_id, status=normalized)
         return {"tenant_id": manager.tenant_id, "approvals": items}
+
+    def _checkpoint_expired(approval: dict[str, Any]) -> bool:
+        expires_raw = approval.get("expires_at")
+        if not expires_raw:
+            return False
+        exp_dt = datetime.fromisoformat(str(expires_raw))
+        if exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=UTC)
+        return exp_dt <= datetime.now(UTC)
 
     @app.post("/api/v1/hitl/approvals/{checkpoint_id}/approve")
     async def approve_hitl_checkpoint(
@@ -606,21 +618,18 @@ def create_app(
         if owner != manager.tenant_id:
             raise HTTPException(status_code=403, detail="Cross-tenant approval denied")
 
-        approval = deps.hitl_store.get_approval(checkpoint_id, manager.tenant_id)
-        if approval is None:
-            raise HTTPException(status_code=404, detail="Checkpoint not found")
-        if approval["status"] != "PENDING":
-            raise HTTPException(
-                status_code=409,
-                detail=f"Checkpoint status is {approval['status']}, expected PENDING",
-            )
+        lock = checkpoint_locks.setdefault(checkpoint_id, asyncio.Lock())
+        async with lock:
+            approval = deps.hitl_store.get_approval(checkpoint_id, manager.tenant_id)
+            if approval is None:
+                raise HTTPException(status_code=404, detail="Checkpoint not found")
+            if approval["status"] != "PENDING":
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Checkpoint is already {approval['status']} and cannot be approved",
+                )
 
-        expires_raw = approval.get("expires_at")
-        if expires_raw:
-            exp_dt = datetime.fromisoformat(str(expires_raw))
-            if exp_dt.tzinfo is None:
-                exp_dt = exp_dt.replace(tzinfo=UTC)
-            if exp_dt <= datetime.now(UTC):
+            if _checkpoint_expired(approval):
                 deps.hitl_store.update_decision(
                     checkpoint_id,
                     manager.tenant_id,
@@ -630,61 +639,85 @@ def create_app(
                 )
                 raise HTTPException(status_code=410, detail="Checkpoint approval expired")
 
-        run_id = str(approval["run_id"])
-        g_cfg = {"configurable": {"thread_id": f"{manager.tenant_id}:{run_id}"}}
-        snapshot = await graph.aget_state(g_cfg)
-        state_vals = snapshot.values or {}
+            run_id = str(approval["run_id"])
+            g_cfg = {"configurable": {"thread_id": f"{manager.tenant_id}:{run_id}"}}
+            snapshot = await graph.aget_state(g_cfg)
+            state_vals = snapshot.values or {}
+            if (
+                not snapshot.next
+                or "payslip_id" not in state_vals
+                or "engine_calc_id" not in state_vals
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Checkpoint is no longer paused awaiting approval",
+                )
 
-        token = mint_checkpoint_token(
-            priv_key,
-            run_id=run_id,
-            tenant_id=manager.tenant_id,
-            employee_id=str(approval["employee_id"]),
-            payslip_id=str(state_vals["payslip_id"]),
-            engine_calc_id=str(state_vals["engine_calc_id"]),
-            adjustment_delta=str(approval["adjustment_delta"]),
-            erp_record_version=body.expected_record_version,
-            manager_id=manager.manager_id,
-        )
-        resumed = await graph.ainvoke(
-            Command(
-                resume={
-                    "action": "approve",
-                    "checkpoint_token": token,
-                    "expected_record_version": body.expected_record_version,
-                    "manager_id": manager.manager_id,
-                    "reason": body.reason,
-                }
-            ),
-            config=g_cfg,
-        )
-        if "__interrupt__" in resumed:
-            intr = resumed["__interrupt__"][0].value
+            token = mint_checkpoint_token(
+                priv_key,
+                run_id=run_id,
+                tenant_id=manager.tenant_id,
+                employee_id=str(approval["employee_id"]),
+                payslip_id=str(state_vals["payslip_id"]),
+                engine_calc_id=str(state_vals["engine_calc_id"]),
+                adjustment_delta=str(approval["adjustment_delta"]),
+                erp_record_version=body.expected_record_version,
+                manager_id=manager.manager_id,
+            )
+            resumed = await graph.ainvoke(
+                Command(
+                    resume={
+                        "action": "approve",
+                        "checkpoint_token": token,
+                        "expected_record_version": body.expected_record_version,
+                        "manager_id": manager.manager_id,
+                        "reason": body.reason,
+                    }
+                ),
+                config=g_cfg,
+            )
+            if "__interrupt__" in resumed:
+                intr = resumed["__interrupt__"][0].value
+                return JSONResponse(
+                    status_code=409,
+                    content={
+                        "status": "STALE_SUPERSEDED",
+                        "superseded_checkpoint_id": checkpoint_id,
+                        "checkpoint_id": intr["checkpoint_id"],
+                        "erp_record_version": intr["erp_record_version"],
+                        "adjustment_delta": intr["adjustment_delta"],
+                        "diff_payload": intr["diff_payload"],
+                        "citations": intr["citations"],
+                        "message": (
+                            "ERP record changed while paused. Diff recomputed; "
+                            "fresh manager sign-off required."
+                        ),
+                    },
+                )
+
+            superseded_count = 0
+            final_status = resumed.get("status", "COMMITTED")
+            if final_status == "COMMITTED" and hasattr(
+                deps.hitl_store, "supersede_sibling_pending"
+            ):
+                superseded_count = deps.hitl_store.supersede_sibling_pending(
+                    tenant_id=manager.tenant_id,
+                    employee_id=str(approval["employee_id"]),
+                    erp_record_version=body.expected_record_version,
+                    exclude_checkpoint_id=checkpoint_id,
+                    decision_by=manager.manager_id,
+                )
+
             return JSONResponse(
-                status_code=409,
+                status_code=200,
                 content={
-                    "status": "STALE_SUPERSEDED",
-                    "superseded_checkpoint_id": checkpoint_id,
-                    "checkpoint_id": intr["checkpoint_id"],
-                    "erp_record_version": intr["erp_record_version"],
-                    "adjustment_delta": intr["adjustment_delta"],
-                    "diff_payload": intr["diff_payload"],
-                    "citations": intr["citations"],
-                    "message": (
-                        "ERP record changed while paused. Diff recomputed; "
-                        "fresh manager sign-off required."
-                    ),
+                    "status": final_status,
+                    "run_id": run_id,
+                    "checkpoint_id": checkpoint_id,
+                    "superseded_siblings": superseded_count,
+                    "reply": resumed.get("reply", ""),
                 },
             )
-        return JSONResponse(
-            status_code=200,
-            content={
-                "status": resumed.get("status", "COMMITTED"),
-                "run_id": run_id,
-                "checkpoint_id": checkpoint_id,
-                "reply": resumed.get("reply", ""),
-            },
-        )
 
     @app.post("/api/v1/hitl/approvals/{checkpoint_id}/reject")
     async def reject_hitl_checkpoint(
@@ -701,31 +734,53 @@ def create_app(
         if owner != manager.tenant_id:
             raise HTTPException(status_code=403, detail="Cross-tenant rejection denied")
 
-        approval = deps.hitl_store.get_approval(checkpoint_id, manager.tenant_id)
-        if approval is None:
-            raise HTTPException(status_code=404, detail="Checkpoint not found")
+        lock = checkpoint_locks.setdefault(checkpoint_id, asyncio.Lock())
+        async with lock:
+            approval = deps.hitl_store.get_approval(checkpoint_id, manager.tenant_id)
+            if approval is None:
+                raise HTTPException(status_code=404, detail="Checkpoint not found")
+            if approval["status"] != "PENDING":
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Checkpoint is already {approval['status']} and cannot be rejected",
+                )
+            if _checkpoint_expired(approval):
+                deps.hitl_store.update_decision(
+                    checkpoint_id,
+                    manager.tenant_id,
+                    status="EXPIRED",
+                    decision_by=manager.manager_id,
+                    decision_reason="Approval window exceeded 72h",
+                )
+                raise HTTPException(status_code=410, detail="Checkpoint approval expired")
 
-        run_id = str(approval["run_id"])
-        g_cfg = {"configurable": {"thread_id": f"{manager.tenant_id}:{run_id}"}}
-        resumed = await graph.ainvoke(
-            Command(
-                resume={
-                    "action": "reject",
-                    "manager_id": manager.manager_id,
-                    "reason": body.reason,
-                }
-            ),
-            config=g_cfg,
-        )
-        return JSONResponse(
-            status_code=200,
-            content={
-                "status": "REJECTED",
-                "run_id": run_id,
-                "checkpoint_id": checkpoint_id,
-                "reply": resumed.get("reply", ""),
-            },
-        )
+            run_id = str(approval["run_id"])
+            g_cfg = {"configurable": {"thread_id": f"{manager.tenant_id}:{run_id}"}}
+            snapshot = await graph.aget_state(g_cfg)
+            if not snapshot.next:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Checkpoint is no longer paused awaiting approval",
+                )
+            resumed = await graph.ainvoke(
+                Command(
+                    resume={
+                        "action": "reject",
+                        "manager_id": manager.manager_id,
+                        "reason": body.reason,
+                    }
+                ),
+                config=g_cfg,
+            )
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "status": "REJECTED",
+                    "run_id": run_id,
+                    "checkpoint_id": checkpoint_id,
+                    "reply": resumed.get("reply", ""),
+                },
+            )
 
     @app.get("/api/v1/traces")
     async def get_traces_list(

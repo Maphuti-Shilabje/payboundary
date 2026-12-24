@@ -29,7 +29,8 @@ function BrandMark() {
 
 export function ConsoleShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { tenantId, setTenantId, apiOnline, pendingCount, refreshStatus } = useTenant();
+  const { tenantId, setTenantId, apiOnline, pendingCount, refreshStatus, bumpDataVersion } =
+    useTenant();
   const [menuOpen, setMenuOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
@@ -54,6 +55,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
     try {
       await resetDemoPayslips();
       await refreshStatus();
+      bumpDataVersion();
       setResetMsg("Demo payslips restored. Audit history kept.");
     } catch {
       setResetMsg("Reset is unavailable right now.");

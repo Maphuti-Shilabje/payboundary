@@ -217,6 +217,28 @@ class PostgresERPStore:
                     current = _payslip_row_to_dict(ps_row)
                     current_ver = int(current["record_version"])
 
+                    # 2b. Re-check idempotency ledger AFTER acquiring the payslip row lock
+                    # so simultaneous same-key requests return 200 replay instead of 409.
+                    cur.execute(
+                        """
+                        SELECT status, response_payload
+                        FROM idempotency_outbox
+                        WHERE tenant_id = %s AND idempotency_key = %s
+                        FOR UPDATE
+                        """,
+                        (tenant_id, idempotency_key),
+                    )
+                    rechecked = cur.fetchone()
+                    if rechecked is not None and rechecked[0] == "COMMITTED":
+                        stored = (
+                            rechecked[1]
+                            if isinstance(rechecked[1], dict)
+                            else json.loads(rechecked[1])
+                        )
+                        stored["replayed"] = True
+                        conn.commit()
+                        return 200, stored, int(stored["record_version"])
+
                     # 3. Optimistic lock check (If-Match / record_version).
                     if current_ver != expected_record_version:
                         conn.rollback()

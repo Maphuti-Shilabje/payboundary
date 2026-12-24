@@ -298,3 +298,135 @@ async def test_demo_endpoints_blocked_when_chaos_disabled(pg_conn: psycopg.Conne
                     "/health", headers={"Origin": "http://192.168.9.183:3000"}
                 )
                 assert "access-control-allow-origin" not in r_cors.headers
+
+
+async def test_hitl_terminal_state_immutability_all_filter_and_sibling_supersede(
+    pg_conn: psycopg.Connection,
+) -> None:
+    priv_b64, pub_b64 = generate_ed25519_keypair()
+    settings = AppSettings(
+        db_url=TEST_DATABASE_URL,
+        mcp_caller_token_secret="mcp-state-secret",
+        manager_auth_secret="mgr-state-secret",
+        pii_vault_secret="vault-state-secret",
+        hitl_private_key_b64=priv_b64,
+        hitl_public_key_b64=pub_b64,
+        chaos_endpoints_enabled=True,
+    )
+    deps, vault = _build_deps(pg_conn, settings)
+    snap_1002 = _snapshot(pg_conn, "PS-1002-2026-11")
+    run_ids: list[str] = []
+
+    try:
+        async with AsyncPostgresSaver.from_conn_string(TEST_DATABASE_URL) as saver:
+            await saver.setup()
+            app = create_app(
+                settings=settings,
+                orchestrator_deps=deps,
+                vault_store=vault,
+                checkpointer=saver,
+            )
+            async with app.router.lifespan_context(app):
+                transport = httpx.ASGITransport(app=app)
+                async with httpx.AsyncClient(transport=transport, base_url="http://api") as client:
+                    tok = (
+                        await client.post(
+                            "/api/v1/auth/demo-token",
+                            json={"tenant_id": "tenant_logistics_za"},
+                        )
+                    ).json()["token"]
+                    hdrs = {"Authorization": f"Bearer {tok}"}
+
+                    # Create 3 PENDING checkpoints for EMP-1002 at v4
+                    url_trap = "/api/v1/simulator/scenarios/bcea_threshold_trap"
+                    t1 = (await client.post(url_trap)).json()
+                    t2 = (await client.post(url_trap)).json()
+                    t3 = (await client.post(url_trap)).json()
+                    run_ids.extend([t1["run_id"], t2["run_id"], t3["run_id"]])
+                    chk1, chk2, chk3 = t1["checkpoint_id"], t2["checkpoint_id"], t3["checkpoint_id"]
+
+                    # Reject chk3 first -> terminal REJECTED
+                    r_rej3 = await client.post(
+                        f"/api/v1/hitl/approvals/{chk3}/reject",
+                        json={"reason": "Unverified shift"},
+                        headers=hdrs,
+                    )
+                    assert r_rej3.status_code == 200
+                    assert r_rej3.json()["status"] == "REJECTED"
+
+                    # Rejecting chk3 again -> 409; approving chk3 -> 409; DB stays REJECTED
+                    assert (
+                        await client.post(
+                            f"/api/v1/hitl/approvals/{chk3}/reject",
+                            json={"reason": "Double reject"},
+                            headers=hdrs,
+                        )
+                    ).status_code == 409
+                    assert (
+                        await client.post(
+                            f"/api/v1/hitl/approvals/{chk3}/approve",
+                            json={"expected_record_version": 4, "reason": "Flip after reject"},
+                            headers=hdrs,
+                        )
+                    ).status_code == 409
+
+                    # Approve chk1 -> 200 COMMITTED, supersedes sibling chk2
+                    r_app1 = await client.post(
+                        f"/api/v1/hitl/approvals/{chk1}/approve",
+                        json={"expected_record_version": 4, "reason": "Verified v4"},
+                        headers=hdrs,
+                    )
+                    assert r_app1.status_code == 200
+                    assert r_app1.json()["status"] == "COMMITTED"
+                    assert r_app1.json()["superseded_siblings"] >= 1
+
+                    # Double-approve chk1 -> 409; reject after approve -> 409; DB stays APPROVED
+                    assert (
+                        await client.post(
+                            f"/api/v1/hitl/approvals/{chk1}/approve",
+                            json={"expected_record_version": 4, "reason": "Double approve"},
+                            headers=hdrs,
+                        )
+                    ).status_code == 409
+                    assert (
+                        await client.post(
+                            f"/api/v1/hitl/approvals/{chk1}/reject",
+                            json={"reason": "Decline after approve"},
+                            headers=hdrs,
+                        )
+                    ).status_code == 409
+
+                    with pg_conn.cursor() as cur:
+                        cur.execute(
+                            "SELECT checkpoint_id::text, status FROM hitl_approvals "
+                            "WHERE checkpoint_id = ANY(%s::uuid[])",
+                            ([chk1, chk2, chk3],),
+                        )
+                        statuses = dict(cur.fetchall())
+                    pg_conn.commit()
+                    assert statuses[chk1] == "APPROVED"
+                    assert statuses[chk2] == "STALE_SUPERSEDED"
+                    assert statuses[chk3] == "REJECTED"
+
+                    # status=ALL returns all three distinct terminal statuses together
+                    r_all = await client.get(
+                        "/api/v1/hitl/approvals?status=ALL",
+                        headers=hdrs,
+                    )
+                    assert r_all.status_code == 200
+                    all_map = {a["checkpoint_id"]: a["status"] for a in r_all.json()["approvals"]}
+                    assert all_map[chk1] == "APPROVED"
+                    assert all_map[chk2] == "STALE_SUPERSEDED"
+                    assert all_map[chk3] == "REJECTED"
+
+                    # SQL-level immutability: update_decision refuses terminal transitions
+                    hitl_store = PostgresHITLStore(conn=pg_conn)
+                    assert (
+                        hitl_store.update_decision(
+                            chk1, "tenant_logistics_za", status="REJECTED"
+                        )
+                        is False
+                    )
+    finally:
+        cleanup_test_runs(pg_conn, run_ids)
+        _restore(pg_conn, "PS-1002-2026-11", snap_1002)

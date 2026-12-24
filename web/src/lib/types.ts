@@ -97,6 +97,7 @@ export interface ApproveResponse {
   status: string;
   run_id: string;
   checkpoint_id: string;
+  superseded_siblings?: number;
   reply: string;
 }
 

@@ -71,7 +71,17 @@ class HITLStore(Protocol):
         status: str,
         decision_by: str | None = None,
         decision_reason: str | None = None,
-    ) -> None: ...
+    ) -> bool: ...
+
+    def supersede_sibling_pending(
+        self,
+        *,
+        tenant_id: str,
+        employee_id: str,
+        erp_record_version: int,
+        exclude_checkpoint_id: str,
+        decision_by: str | None = None,
+    ) -> int: ...
 
 
 class InMemoryDisputeStore:
@@ -196,12 +206,44 @@ class InMemoryHITLStore:
         status: str,
         decision_by: str | None = None,
         decision_reason: str | None = None,
-    ) -> None:
+    ) -> bool:
         row = self.get_approval(checkpoint_id, tenant_id)
-        if row is not None:
-            row["status"] = status
-            row["decision_by"] = decision_by
-            row["decision_reason"] = decision_reason
+        if row is None or row["status"] != "PENDING":
+            return False
+        row["status"] = status
+        row["decision_by"] = decision_by
+        row["decision_reason"] = decision_reason
+        row["decided_at"] = datetime.now(UTC).isoformat()
+        return True
+
+    def supersede_sibling_pending(
+        self,
+        *,
+        tenant_id: str,
+        employee_id: str,
+        erp_record_version: int,
+        exclude_checkpoint_id: str,
+        decision_by: str | None = None,
+    ) -> int:
+        count = 0
+        now_iso = datetime.now(UTC).isoformat()
+        for chk_id, row in self.rows.items():
+            if (
+                chk_id != exclude_checkpoint_id
+                and row["tenant_id"] == tenant_id
+                and row["employee_id"] == employee_id
+                and int(row["erp_record_version"]) == erp_record_version
+                and row["status"] == "PENDING"
+            ):
+                row["status"] = "STALE_SUPERSEDED"
+                if decision_by is not None:
+                    row["decision_by"] = decision_by
+                row["decision_reason"] = (
+                    "Superseded after another adjustment committed to this payslip version"
+                )
+                row["decided_at"] = now_iso
+                count += 1
+        return count
 
 
 class _ConnMixin:
@@ -447,7 +489,7 @@ class PostgresHITLStore(_ConnMixin):
         status: str,
         decision_by: str | None = None,
         decision_reason: str | None = None,
-    ) -> None:
+    ) -> bool:
         with self._connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -457,8 +499,49 @@ class PostgresHITLStore(_ConnMixin):
                         decision_by = COALESCE(%s, decision_by),
                         decision_reason = COALESCE(%s, decision_reason),
                         decided_at = NOW()
-                    WHERE checkpoint_id = %s AND tenant_id = %s
+                    WHERE checkpoint_id = %s
+                      AND tenant_id = %s
+                      AND status = 'PENDING'
                     """,
                     (status, decision_by, decision_reason, checkpoint_id, tenant_id),
                 )
+                updated = (cur.rowcount or 0) == 1
             conn.commit()
+        return updated
+
+    def supersede_sibling_pending(
+        self,
+        *,
+        tenant_id: str,
+        employee_id: str,
+        erp_record_version: int,
+        exclude_checkpoint_id: str,
+        decision_by: str | None = None,
+    ) -> int:
+        with self._connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE hitl_approvals
+                    SET status = 'STALE_SUPERSEDED',
+                        decision_by = COALESCE(%s, decision_by),
+                        decision_reason = %s,
+                        decided_at = NOW()
+                    WHERE tenant_id = %s
+                      AND employee_id = %s
+                      AND erp_record_version = %s
+                      AND checkpoint_id <> %s
+                      AND status = 'PENDING'
+                    """,
+                    (
+                        decision_by,
+                        "Superseded after another adjustment committed to this payslip version",
+                        tenant_id,
+                        employee_id,
+                        erp_record_version,
+                        exclude_checkpoint_id,
+                    ),
+                )
+                count = int(cur.rowcount or 0)
+            conn.commit()
+        return count

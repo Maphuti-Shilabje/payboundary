@@ -12,6 +12,8 @@ interface TenantContextValue {
   authError: string | null;
   apiOnline: boolean | null;
   pendingCount: number;
+  dataVersion: number;
+  bumpDataVersion: () => void;
   refreshStatus: () => Promise<void>;
 }
 
@@ -24,6 +26,11 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
   const [authError, setAuthError] = useState<string | null>(null);
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
   const [pendingCount, setPendingCount] = useState<number>(0);
+  const [dataVersion, setDataVersion] = useState<number>(0);
+
+  const bumpDataVersion = useCallback(() => {
+    setDataVersion((v) => v + 1);
+  }, []);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -110,6 +117,8 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
         authError,
         apiOnline,
         pendingCount,
+        dataVersion,
+        bumpDataVersion,
         refreshStatus,
       }}
     >

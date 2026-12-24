@@ -159,7 +159,7 @@ function CacheSweepChart({ rows }: { rows: CacheSweepRow[] }) {
 }
 
 export function TracesWorkbench() {
-  const { tenantId, apiOnline, refreshStatus } = useTenant();
+  const { tenantId, apiOnline, refreshStatus, dataVersion } = useTenant();
   const tenantInfo = TENANTS[tenantId];
   const searchParams = useSearchParams();
   const initialRunId = searchParams.get("run_id");
@@ -220,7 +220,7 @@ export function TracesWorkbench() {
     return () => {
       active = false;
     };
-  }, [scopeAll, tenantId, apiOnline]);
+  }, [scopeAll, tenantId, apiOnline, dataVersion]);
 
   useEffect(() => {
     if (!sheetOpen || !selectedRunId) return;

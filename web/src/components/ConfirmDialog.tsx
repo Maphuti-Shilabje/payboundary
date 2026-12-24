@@ -13,6 +13,7 @@ interface ConfirmDialogProps {
   onReasonChange: (v: string) => void;
   reasonRequired?: boolean;
   busy?: boolean;
+  error?: string | null;
   onCancel: () => void;
   onConfirm: () => void;
   children?: React.ReactNode;
@@ -29,6 +30,7 @@ export function ConfirmDialog({
   onReasonChange,
   reasonRequired = false,
   busy = false,
+  error = null,
   onCancel,
   onConfirm,
   children,
@@ -76,6 +78,11 @@ export function ConfirmDialog({
             </p>
           </div>
           {children}
+          {error && (
+            <div className="notice crit" role="alert">
+              <div>{error}</div>
+            </div>
+          )}
           <div className="field">
             <label className="label" htmlFor={reasonId}>
               {reasonLabel}

@@ -101,11 +101,13 @@ export async function listHitlApprovals(
   token: string,
   status: string | null = "PENDING",
 ): Promise<{ tenant_id: string; approvals: HITLApproval[] }> {
-  const qs = status ? `?status=${encodeURIComponent(status)}` : "?status=";
-  const path = status === null ? "/api/v1/hitl/approvals" : `/api/v1/hitl/approvals${qs}`;
-  return request<{ tenant_id: string; approvals: HITLApproval[] }>(path, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const effectiveStatus = status === null || status.toUpperCase() === "ALL" ? "ALL" : status;
+  return request<{ tenant_id: string; approvals: HITLApproval[] }>(
+    `/api/v1/hitl/approvals?status=${encodeURIComponent(effectiveStatus)}`,
+    {
+      headers: { Authorization: `Bearer ${token}` },
+    },
+  );
 }
 
 export async function approveCheckpoint(
