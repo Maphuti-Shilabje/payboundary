@@ -38,19 +38,19 @@ export function PageHeader({
 }) {
   return (
     <header className="page-head">
-      <div>
-        <nav className="crumbs" aria-label="Breadcrumb">
-          {crumbs.map((c, i) => (
-            <span key={c} className="row" style={{ gap: 6 }}>
-              {i > 0 && <ChevronRight size={12} aria-hidden="true" />}
-              <span aria-current={i === crumbs.length - 1 ? "page" : undefined}>{c}</span>
-            </span>
-          ))}
-        </nav>
+      <nav className="crumbs" aria-label="Breadcrumb">
+        {crumbs.map((c, i) => (
+          <span key={c} className="row" style={{ gap: 6 }}>
+            {i > 0 && <ChevronRight size={12} aria-hidden="true" />}
+            <span aria-current={i === crumbs.length - 1 ? "page" : undefined}>{c}</span>
+          </span>
+        ))}
+      </nav>
+      <div className="page-title-row">
         <h1 className="page-title">{title}</h1>
-        {description && <p className="page-desc">{description}</p>}
+        {actions && <div className="page-actions">{actions}</div>}
       </div>
-      {actions && <div className="page-actions">{actions}</div>}
+      {description && <p className="page-desc">{description}</p>}
     </header>
   );
 }

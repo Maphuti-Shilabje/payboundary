@@ -3,7 +3,17 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { Check, Inbox, LineChart, Menu, MessagesSquare, RotateCcw, X } from "lucide-react";
+import {
+  Check,
+  Inbox,
+  LineChart,
+  Menu,
+  MessagesSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
+  RotateCcw,
+  X,
+} from "lucide-react";
 import { resetDemoPayslips } from "@/lib/api";
 import { TENANTS } from "@/lib/format";
 import type { TenantId } from "@/lib/types";
@@ -23,8 +33,16 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { tenantId, setTenantId, apiOnline, pendingCount, refreshStatus } = useTenant();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
   const [resetMsg, setResetMsg] = useState<string | null>(null);
+
+  const statusText =
+    apiOnline === true
+      ? "All systems operational"
+      : apiOnline === false
+        ? "Backend unreachable"
+        : "Connecting…";
 
   const nav = [
     { href: "/", label: "Intake", icon: MessagesSquare },
@@ -47,7 +65,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="shell">
+    <div className={`shell ${desktopCollapsed ? "shell--collapsed" : ""}`}>
       <header className="mobile-bar">
         <div className="row" style={{ gap: 10 }}>
           <BrandMark />
@@ -70,6 +88,21 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           <BrandMark />
           <span className="brand-word">PayBoundary</span>
           <span className="brand-env">Demo</span>
+          <button
+            type="button"
+            className="collapse-btn"
+            aria-expanded={!desktopCollapsed}
+            aria-controls="sidebar"
+            aria-label={desktopCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={desktopCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            onClick={() => setDesktopCollapsed((c) => !c)}
+          >
+            {desktopCollapsed ? (
+              <PanelLeftOpen size={15} aria-hidden="true" />
+            ) : (
+              <PanelLeftClose size={15} aria-hidden="true" />
+            )}
+          </button>
         </div>
 
         <div className="side-group">
@@ -86,16 +119,24 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
                   type="button"
                   className="workspace-opt"
                   aria-pressed={active}
+                  title={`${t.shortName} — ${t.sector}`}
                   onClick={() => setTenantId(id)}
                 >
                   <span className="avatar" style={{ background: t.color }} aria-hidden="true">
                     {t.initials}
                   </span>
-                  <span style={{ minWidth: 0, flex: 1 }}>
+                  <span className="workspace-text" style={{ minWidth: 0, flex: 1 }}>
                     <span className="workspace-name">{t.shortName}</span>
                     <span className="workspace-sub">{t.sector}</span>
                   </span>
-                  {active && <Check size={15} color="var(--brand)" aria-hidden="true" />}
+                  {active && (
+                    <Check
+                      className="workspace-check"
+                      size={15}
+                      color="var(--brand)"
+                      aria-hidden="true"
+                    />
+                  )}
                 </button>
               );
             })}
@@ -114,10 +155,11 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
                   href={item.href}
                   className="nav-link"
                   aria-current={active ? "page" : undefined}
+                  title={item.label}
                   onClick={() => setMenuOpen(false)}
                 >
                   <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
-                  {item.label}
+                  <span className="nav-label">{item.label}</span>
                   {item.count ? (
                     <span className="nav-count" aria-label={`${item.count} awaiting approval`}>
                       {item.count}
@@ -130,16 +172,12 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <div className="side-foot">
-          <div className="sys-status">
+          <div className="sys-status" title={statusText}>
             <span
               className={`dot ${apiOnline === true ? "pos" : apiOnline === false ? "crit" : "warn"}`}
               aria-hidden="true"
             />
-            {apiOnline === true
-              ? "All systems operational"
-              : apiOnline === false
-                ? "Backend unreachable"
-                : "Connecting…"}
+            <span className="sys-status-text">{statusText}</span>
           </div>
           <p className="side-meta">
             SARS 2026/27 tax tables
@@ -149,11 +187,15 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             className="link-btn"
+            title="Restore demo payslips"
+            aria-label="Restore demo payslips"
             onClick={handleReset}
             disabled={resetBusy || apiOnline === false}
           >
             <RotateCcw size={12} aria-hidden="true" />
-            {resetBusy ? "Restoring…" : "Restore demo payslips"}
+            <span className="link-btn-text">
+              {resetBusy ? "Restoring…" : "Restore demo payslips"}
+            </span>
           </button>
           <p role="status" aria-live="polite" className="side-meta" style={{ minHeight: 0 }}>
             {resetMsg}

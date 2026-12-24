@@ -138,6 +138,103 @@ textarea {
   min-height: 100dvh;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .shell {
+    transition: grid-template-columns 180ms var(--ease);
+  }
+}
+
+.collapse-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.collapse-btn:hover {
+  background: var(--sunken);
+  color: var(--ink);
+  border-color: var(--line);
+}
+
+@media (min-width: 921px) {
+  .shell.shell--collapsed {
+    --sidebar: 68px;
+  }
+  .shell.shell--collapsed .sidebar {
+    padding: 18px 10px 16px;
+    align-items: center;
+  }
+  .shell.shell--collapsed .sidebar .brand {
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 2px 0 18px;
+    width: 100%;
+  }
+  .shell.shell--collapsed .sidebar .brand-word,
+  .shell.shell--collapsed .sidebar .brand-env,
+  .shell.shell--collapsed .sidebar .side-label,
+  .shell.shell--collapsed .sidebar .workspace-text,
+  .shell.shell--collapsed .sidebar .workspace-check,
+  .shell.shell--collapsed .sidebar .nav-label,
+  .shell.shell--collapsed .sidebar .sys-status-text,
+  .shell.shell--collapsed .sidebar .side-meta,
+  .shell.shell--collapsed .sidebar .link-btn-text {
+    display: none;
+  }
+  .shell.shell--collapsed .sidebar .side-group {
+    width: 100%;
+  }
+  .shell.shell--collapsed .sidebar .side-group + .side-group {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+  }
+  .shell.shell--collapsed .sidebar .workspace-opt {
+    justify-content: center;
+    padding: 6px;
+  }
+  .shell.shell--collapsed .sidebar .nav-link {
+    position: relative;
+    justify-content: center;
+    padding: 0;
+  }
+  .shell.shell--collapsed .sidebar .nav-count {
+    position: absolute;
+    top: 2px;
+    right: 5px;
+    margin-left: 0;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    font-size: 10px;
+    box-shadow: 0 0 0 2px var(--surface);
+  }
+  .shell.shell--collapsed .sidebar .side-foot {
+    width: 100%;
+    padding: 14px 0 0;
+    align-items: center;
+  }
+  .shell.shell--collapsed .sidebar .link-btn {
+    align-self: center;
+    width: 32px;
+    height: 32px;
+    justify-content: center;
+    border-radius: 7px;
+  }
+  .shell.shell--collapsed .sidebar .link-btn:hover:not(:disabled) {
+    background: var(--sunken);
+  }
+}
+
 .sidebar {
   position: sticky;
   top: 0;
@@ -153,8 +250,8 @@ textarea {
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 2px 8px 22px;
+  gap: 8px;
+  padding: 2px 4px 22px 8px;
 }
 
 .brand-mark {
@@ -171,14 +268,14 @@ textarea {
 
 .brand-env {
   margin-left: auto;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--ink-3);
   border: 1px solid var(--line);
   border-radius: 999px;
-  padding: 1px 7px;
+  padding: 1px 6px;
 }
 
 .side-label {
@@ -394,11 +491,17 @@ textarea {
 
 .page-head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 20px;
+  flex-direction: column;
+  gap: 0;
   padding-bottom: 4px;
+}
+
+.page-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
 }
 
 .crumbs {
@@ -424,7 +527,7 @@ textarea {
 
 .page-desc {
   margin-top: 10px;
-  max-width: 66ch;
+  max-width: 68ch;
   font-size: 15px;
   color: var(--ink-2);
   line-height: 1.55;
@@ -435,6 +538,7 @@ textarea {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  flex-shrink: 0;
 }
 
 /* ============================================================
@@ -2321,7 +2425,8 @@ dialog.sheet[open]::backdrop {
   .sidebar.collapsed {
     display: none;
   }
-  .sidebar .brand {
+  .sidebar .brand,
+  .collapse-btn {
     display: none;
   }
   .page {
