@@ -1,0 +1,108 @@
+name: ci-eval
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "prompts/**"
+      - "tools/**"
+      - "retrieval/**"
+      - "router/**"
+      - "engine/**"
+      - "backend/**"
+      - "mcp_server/**"
+      - "chaos_proxy/**"
+      - "mock_erp/**"
+      - "metering_proxy/**"
+      - "migrations/**"
+      - "evals/**"
+      - "redteam/**"
+      - ".github/workflows/ci-eval.yml"
+  pull_request:
+    paths:
+      - "prompts/**"
+      - "tools/**"
+      - "retrieval/**"
+      - "router/**"
+      - "engine/**"
+      - "backend/**"
+      - "mcp_server/**"
+      - "chaos_proxy/**"
+      - "mock_erp/**"
+      - "metering_proxy/**"
+      - "migrations/**"
+      - "evals/**"
+      - "redteam/**"
+      - ".github/workflows/ci-eval.yml"
+
+jobs:
+  eval-gates:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://payboundary:payboundary@localhost:5432/payboundary
+      CHAOS_ENDPOINTS_ENABLED: "true"
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: payboundary
+          POSTGRES_PASSWORD: payboundary
+          POSTGRES_DB: payboundary
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U payboundary -d payboundary"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install frozen dependencies
+        run: uv sync --frozen
+
+      - name: Lint and forbidden-import checks
+        run: |
+          uv run ruff check .
+          uv run pytest tests/unit/test_import_boundaries.py -v
+
+      - name: Migrate, seed, and ingest RAG corpus
+        run: |
+          uv run python -m migrations.runner migrate
+          uv run python -m migrations.runner seed
+          uv run python -m backend.retrieval.ingest
+
+      - name: Run full pytest suite with branch coverage
+        run: uv run pytest --cov=engine --cov-branch --cov-report=term-missing -v
+
+      - name: Run outbox reconciliation SQL check
+        run: uv run python -m migrations.runner reconcile
+
+      - name: Run 40-case held-out 7-gate evaluation
+        run: |
+          uv run python -m evals.runner \
+            --arm arm3_cached_tiered \
+            --split held_out \
+            --check-gates \
+            --out evals/results/held_out.json \
+            --summary-md evals/results/gate_summary.md
+          cat evals/results/gate_summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run OWASP comparative red-team suite
+        run: uv run python -m redteam.runner --out evals/results/redteam.json
+
+      - name: Upload evaluation artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-gate-results
+          path: evals/results/
