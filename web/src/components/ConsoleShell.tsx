@@ -9,8 +9,6 @@ import {
   LineChart,
   Menu,
   MessagesSquare,
-  PanelLeftClose,
-  PanelLeftOpen,
   RotateCcw,
   X,
 } from "lucide-react";
@@ -84,26 +82,19 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
       </header>
 
       <aside id="sidebar" className={`sidebar ${menuOpen ? "" : "collapsed"}`}>
-        <div className="brand">
+        <button
+          type="button"
+          className="brand brand-toggle"
+          aria-expanded={!desktopCollapsed}
+          aria-controls="sidebar"
+          aria-label={desktopCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          title={desktopCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          onClick={() => setDesktopCollapsed((c) => !c)}
+        >
           <BrandMark />
           <span className="brand-word">PayBoundary</span>
           <span className="brand-env">Demo</span>
-          <button
-            type="button"
-            className="collapse-btn"
-            aria-expanded={!desktopCollapsed}
-            aria-controls="sidebar"
-            aria-label={desktopCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            title={desktopCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            onClick={() => setDesktopCollapsed((c) => !c)}
-          >
-            {desktopCollapsed ? (
-              <PanelLeftOpen size={15} aria-hidden="true" />
-            ) : (
-              <PanelLeftClose size={15} aria-hidden="true" />
-            )}
-          </button>
-        </div>
+        </button>
 
         <div className="side-group">
           <p className="side-label" id="ws-label">

@@ -144,24 +144,18 @@ textarea {
   }
 }
 
-.collapse-btn {
-  display: inline-grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  flex-shrink: 0;
-  border: 1px solid transparent;
-  border-radius: 7px;
+.brand-toggle {
+  width: 100%;
+  border: 0;
   background: transparent;
-  color: var(--ink-3);
+  text-align: left;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  border-radius: var(--r);
+  transition: background-color 120ms ease;
 }
 
-.collapse-btn:hover {
+.brand-toggle:hover {
   background: var(--sunken);
-  color: var(--ink);
-  border-color: var(--line);
 }
 
 @media (min-width: 921px) {
@@ -173,11 +167,10 @@ textarea {
     align-items: center;
   }
   .shell.shell--collapsed .sidebar .brand {
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-    padding: 2px 0 18px;
-    width: 100%;
+    justify-content: center;
+    padding: 6px;
+    margin-bottom: 14px;
+    width: auto;
   }
   .shell.shell--collapsed .sidebar .brand-word,
   .shell.shell--collapsed .sidebar .brand-env,
@@ -250,8 +243,9 @@ textarea {
 .brand {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 2px 4px 22px 8px;
+  gap: 10px;
+  padding: 6px 8px;
+  margin-bottom: 16px;
 }
 
 .brand-mark {
@@ -2425,8 +2419,7 @@ dialog.sheet[open]::backdrop {
   .sidebar.collapsed {
     display: none;
   }
-  .sidebar .brand,
-  .collapse-btn {
+  .sidebar .brand {
     display: none;
   }
   .page {
