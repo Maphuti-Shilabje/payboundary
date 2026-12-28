@@ -17,6 +17,8 @@ on:
       - "migrations/**"
       - "evals/**"
       - "redteam/**"
+      - "tests/**"
+      - "web/**"
       - ".github/workflows/ci-eval.yml"
   pull_request:
     paths:
@@ -33,6 +35,8 @@ on:
       - "migrations/**"
       - "evals/**"
       - "redteam/**"
+      - "tests/**"
+      - "web/**"
       - ".github/workflows/ci-eval.yml"
 
 jobs:
@@ -106,3 +110,28 @@ jobs:
         with:
           name: eval-gate-results
           path: evals/results/
+
+  web-check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies
+        run: npm ci
+
+      - name: Lint and build Next.js console
+        run: |
+          npm run lint
+          npm run build
