@@ -65,3 +65,11 @@ def test_engine_calculations_migration_defines_binding_table() -> None:
     ):
         assert col in sql
     assert "idx_engine_calculations_run_id" in sql
+
+
+def test_audit_role_migration_is_append_only() -> None:
+    sql = (MIGRATIONS_DIR / "005_audit_role.sql").read_text(encoding="utf-8")
+    assert "payboundary_audit_writer" in sql
+    assert "GRANT SELECT, INSERT ON TABLE mcp_audit_log" in sql
+    assert "mcp_audit_log_audit_id_seq" in sql
+    assert "REVOKE UPDATE, DELETE, TRUNCATE ON TABLE mcp_audit_log" in sql
