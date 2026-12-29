@@ -108,6 +108,7 @@ export function ApprovalsWorkbench() {
     setSelectedId(null);
     setLoading(true);
     setError(null);
+    setNotice((prev) => (prev ? { ...prev, action: undefined } : null));
   };
 
   useEffect(() => {
@@ -179,6 +180,7 @@ export function ApprovalsWorkbench() {
                     setApprovals([]);
                     setSelectedId(approvedId);
                     setLoading(true);
+                    setNotice((prev) => (prev ? { ...prev, action: undefined } : null));
                   },
                 }
               : undefined,
@@ -228,6 +230,7 @@ export function ApprovalsWorkbench() {
                   setApprovals([]);
                   setSelectedId(rejectedId);
                   setLoading(true);
+                  setNotice((prev) => (prev ? { ...prev, action: undefined } : null));
                 },
               }
             : undefined,
