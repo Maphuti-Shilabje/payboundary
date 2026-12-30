@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import {
   Check,
   Inbox,
@@ -16,6 +16,32 @@ import { resetDemoPayslips } from "@/lib/api";
 import { TENANTS } from "@/lib/format";
 import type { TenantId } from "@/lib/types";
 import { useTenant } from "./TenantProvider";
+
+const SIDEBAR_STORAGE_KEY = "payboundary.sidebarCollapsed";
+const SIDEBAR_EVENT = "payboundary:sidebar-collapse";
+
+function subscribeSidebar(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const handler = () => onStoreChange();
+  window.addEventListener("storage", handler);
+  window.addEventListener(SIDEBAR_EVENT, handler);
+  return () => {
+    window.removeEventListener("storage", handler);
+    window.removeEventListener(SIDEBAR_EVENT, handler);
+  };
+}
+
+function getSidebarSnapshot(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function getSidebarServerSnapshot(): boolean {
+  return false;
+}
 
 function BrandMark() {
   return (
@@ -32,9 +58,22 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
   const { tenantId, setTenantId, apiOnline, health, pendingCount, refreshStatus, bumpDataVersion } =
     useTenant();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [desktopCollapsed, setDesktopCollapsed] = useState(false);
+  const desktopCollapsed = useSyncExternalStore(
+    subscribeSidebar,
+    getSidebarSnapshot,
+    getSidebarServerSnapshot,
+  );
   const [resetBusy, setResetBusy] = useState(false);
   const [resetMsg, setResetMsg] = useState<string | null>(null);
+
+  const toggleDesktopSidebar = () => {
+    try {
+      window.localStorage.setItem(SIDEBAR_STORAGE_KEY, desktopCollapsed ? "0" : "1");
+    } catch {
+      // Ignore storage quota or private-browsing errors.
+    }
+    window.dispatchEvent(new Event(SIDEBAR_EVENT));
+  };
 
   const statusText =
     apiOnline === true
@@ -91,7 +130,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           aria-controls="sidebar"
           aria-label={desktopCollapsed ? "Expand sidebar" : "Collapse sidebar"}
           title={desktopCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-          onClick={() => setDesktopCollapsed((c) => !c)}
+          onClick={toggleDesktopSidebar}
         >
           <BrandMark />
           <span className="brand-word">PayBoundary</span>
