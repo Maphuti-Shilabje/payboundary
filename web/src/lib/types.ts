@@ -1,5 +1,12 @@
 export type TenantId = "tenant_logistics_za" | "tenant_retail_za";
 
+export interface HealthResponse {
+  status: string;
+  llm_provider?: string;
+  llm_model?: string;
+  telegram_channel?: string;
+}
+
 export type ScenarioId =
   | "bcea_threshold_trap"
   | "prompt_injection_pdf"

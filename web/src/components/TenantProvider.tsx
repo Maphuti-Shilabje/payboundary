@@ -2,7 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { checkHealth, listHitlApprovals, mintDemoToken } from "@/lib/api";
-import type { TenantId } from "@/lib/types";
+import type { HealthResponse, TenantId } from "@/lib/types";
 
 interface TenantContextValue {
   tenantId: TenantId;
@@ -11,6 +11,7 @@ interface TenantContextValue {
   managerId: string | null;
   authError: string | null;
   apiOnline: boolean | null;
+  health: HealthResponse | null;
   pendingCount: number;
   dataVersion: number;
   bumpDataVersion: () => void;
@@ -25,6 +26,7 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
   const [managerId, setManagerId] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
+  const [health, setHealth] = useState<HealthResponse | null>(null);
   const [pendingCount, setPendingCount] = useState<number>(0);
   const [dataVersion, setDataVersion] = useState<number>(0);
 
@@ -34,10 +36,12 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
 
   const refreshStatus = useCallback(async () => {
     try {
-      await checkHealth();
+      const h = await checkHealth();
+      setHealth(h);
       setApiOnline(true);
     } catch {
       setApiOnline(false);
+      setHealth(null);
       setToken(null);
       setManagerId(null);
       return;
@@ -60,11 +64,13 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     (async () => {
       try {
-        await checkHealth();
+        const h = await checkHealth();
         if (!active) return;
+        setHealth(h);
         setApiOnline(true);
       } catch {
         if (!active) return;
+        setHealth(null);
         setApiOnline(false);
         return;
       }
@@ -116,6 +122,7 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
         managerId,
         authError,
         apiOnline,
+        health,
         pendingCount,
         dataVersion,
         bumpDataVersion,

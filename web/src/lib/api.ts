@@ -2,6 +2,7 @@ import type {
   AblationReport,
   ApproveResponse,
   DemoTokenResponse,
+  HealthResponse,
   HITLApproval,
   RejectResponse,
   ReplayResponse,
@@ -58,8 +59,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return payload as T;
 }
 
-export async function checkHealth(): Promise<{ status: string }> {
-  return request<{ status: string }>("/health");
+export async function checkHealth(): Promise<HealthResponse> {
+  return request<HealthResponse>("/health");
 }
 
 export async function mintDemoToken(tenantId: TenantId): Promise<DemoTokenResponse> {

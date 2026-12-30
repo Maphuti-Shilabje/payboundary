@@ -29,7 +29,7 @@ function BrandMark() {
 
 export function ConsoleShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { tenantId, setTenantId, apiOnline, pendingCount, refreshStatus, bumpDataVersion } =
+  const { tenantId, setTenantId, apiOnline, health, pendingCount, refreshStatus, bumpDataVersion } =
     useTenant();
   const [menuOpen, setMenuOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
@@ -183,6 +183,13 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
               <RotateCcw size={12} aria-hidden="true" />
               <span className="link-btn-text">Reconnect</span>
             </button>
+          )}
+          {apiOnline === true && health && (
+            <p className="side-meta">
+              Model: {health.llm_provider === "groq" ? "Groq live" : "Offline"}
+              <br />
+              Telegram: {health.telegram_channel === "configured" ? "Connected" : "Off"}
+            </p>
           )}
           <p className="side-meta">
             SARS 2026/27 tax tables
