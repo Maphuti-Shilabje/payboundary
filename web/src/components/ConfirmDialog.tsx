@@ -73,36 +73,40 @@ export function ConfirmDialog({
             <h1 id={titleId} className="modal-title">
               {title}
             </h1>
-            <p className="modal-desc" style={{ marginTop: 8 }}>
+            <p className="modal-desc" style={{ marginTop: 6 }}>
               {description}
             </p>
           </div>
           {children}
           {error && (
-            <div className="notice crit" role="alert">
+            <div className="alert alert-danger" style={{ marginBlockEnd: 0 }} role="alert">
               <div>{error}</div>
             </div>
           )}
           <div className="field">
-            <label className="label" htmlFor={reasonId}>
-              {reasonLabel}
-            </label>
+            <label htmlFor={reasonId}>{reasonLabel}</label>
             <textarea
               id={reasonId}
-              className="textarea"
-              style={{ minHeight: 84 }}
+              className="input"
+              style={{ minHeight: 84, resize: "vertical" }}
               value={reasonValue}
               onChange={(e) => onReasonChange(e.target.value)}
               required={reasonRequired}
               aria-describedby={hintId}
             />
             <span id={hintId} className="hint">
-              Stored with your name and the signed approval in the audit log.
+              Stored with your signatory identity and timestamp in the append-only audit log.
             </span>
           </div>
         </div>
         <div className="modal-actions">
-          <button type="button" className="btn" onClick={onCancel} disabled={busy}>
+          <button
+            type="button"
+            className="btn"
+            autoFocus={confirmTone === "danger"}
+            onClick={onCancel}
+            disabled={busy}
+          >
             Cancel
           </button>
           <button
@@ -110,7 +114,7 @@ export function ConfirmDialog({
             className={`btn ${confirmTone === "danger" ? "btn-danger" : "btn-primary"}`}
             disabled={busy}
           >
-            {busy ? "Working…" : confirmLabel}
+            {busy ? "Signing…" : confirmLabel}
           </button>
         </div>
       </form>
