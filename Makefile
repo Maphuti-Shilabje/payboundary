@@ -1,4 +1,4 @@
-.PHONY: up down test lint migrate seed eval eval-heldout redteam web-lint web-build
+.PHONY: up down test lint migrate seed eval eval-heldout redteam web-lint web-build check-stack
 
 up:
 	docker compose up --build
@@ -32,3 +32,6 @@ web-lint:
 
 web-build:
 	cd web && npm run build
+
+check-stack:
+	uv run python scripts/check_stack.py
