@@ -1,17 +1,17 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Mono, Inter } from "next/font/google";
+import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { TenantProvider } from "@/components/TenantProvider";
 import { ConsoleShell } from "@/components/ConsoleShell";
 
-const inter = Inter({
+const geist = Geist({
   subsets: ["latin"],
   weight: ["400", "500", "600", "700"],
   variable: "--font-ui",
   display: "swap",
 });
 
-const ibmPlexMono = IBM_Plex_Mono({
+const geistMono = Geist_Mono({
   subsets: ["latin"],
   weight: ["400", "500", "600"],
   variable: "--font-code",
@@ -19,30 +19,26 @@ const ibmPlexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "PAYBOUNDARY — Payroll Governance Infrastructure",
+  title: "PayBoundary — Payroll Governance Workbench",
   description:
     "Governed payroll exception handling for South African employers: SARS 2026/27 PAYE & UIF, BCEA s6(3), s10, s16 and s18.",
 };
 
 export const viewport: Viewport = {
-  width: "device-width",
-  initialScale: 1,
-  viewportFit: "cover",
-  colorScheme: "light dark",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#faf9f6" },
+    { media: "(prefers-color-scheme: light)", color: "#f4f5f7" },
     { media: "(prefers-color-scheme: dark)", color: "#090908" },
   ],
 };
 
 const FOUC_SCRIPT =
-  'try{var s=localStorage.getItem("color-scheme");if(s==="light"||s==="dark"){var m=document.querySelector(\'meta[name="color-scheme"]\');if(m)m.content=s;}}catch(e){}';
+  'try{var s=localStorage.getItem("color-scheme");var m=document.querySelector(\'meta[name="color-scheme"]\');if(m){if(s==="light")m.content="light";else if(s==="system")m.content="light dark";else m.content="dark";}}catch(e){}';
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en-ZA" className={`${inter.variable} ${ibmPlexMono.variable}`} suppressHydrationWarning>
+    <html lang="en-ZA" className={`${geist.variable} ${geistMono.variable}`} suppressHydrationWarning>
       <head>
-        <meta name="color-scheme" content="light dark" />
+        <meta name="color-scheme" content="dark" />
         <script dangerouslySetInnerHTML={{ __html: FOUC_SCRIPT }} />
       </head>
       <body>

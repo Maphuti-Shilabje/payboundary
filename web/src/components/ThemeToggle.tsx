@@ -6,22 +6,23 @@ import { Monitor, Moon, Sun } from "lucide-react";
 const STORAGE_KEY = "color-scheme";
 const THEME_EVENT = "payboundary:theme";
 
-export type ColorSchemeChoice = "light" | "light dark" | "dark";
+export type ThemeChoice = "light" | "system" | "dark";
 
-function readChoice(): ColorSchemeChoice {
+function readChoice(): ThemeChoice {
   try {
     const val = window.localStorage.getItem(STORAGE_KEY);
-    if (val === "light" || val === "dark") return val;
+    if (val === "light" || val === "system" || val === "dark") return val;
   } catch {
-    // ignore storage access errors
+    // ignore storage errors
   }
-  return "light dark";
+  return "dark";
 }
 
-function syncMeta(choice: ColorSchemeChoice): void {
+function syncMeta(choice: ThemeChoice): void {
   if (typeof document === "undefined") return;
   const meta = document.querySelector('meta[name="color-scheme"]');
-  if (meta) meta.setAttribute("content", choice);
+  if (!meta) return;
+  meta.setAttribute("content", choice === "system" ? "light dark" : choice);
 }
 
 function subscribeTheme(onStoreChange: () => void): () => void {
@@ -38,70 +39,65 @@ function subscribeTheme(onStoreChange: () => void): () => void {
   };
 }
 
-function getClientSnapshot(): ColorSchemeChoice {
+function getClientSnapshot(): ThemeChoice {
   return readChoice();
 }
 
-function getServerSnapshot(): ColorSchemeChoice {
-  return "light dark";
+function getServerSnapshot(): ThemeChoice {
+  return "dark";
 }
 
-export function setColorSchemeChoice(next: ColorSchemeChoice): void {
+export function setThemeChoice(next: ThemeChoice): void {
   try {
-    if (next === "light dark") {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } else {
-      window.localStorage.setItem(STORAGE_KEY, next);
-    }
+    window.localStorage.setItem(STORAGE_KEY, next);
   } catch {
-    // ignore storage access errors
+    // ignore storage errors
   }
   syncMeta(next);
   window.dispatchEvent(new Event(THEME_EVENT));
 }
 
-export function cycleColorScheme(): ColorSchemeChoice {
+export function toggleColorScheme(): ThemeChoice {
   const current = readChoice();
-  const next: ColorSchemeChoice =
-    current === "light" ? "dark" : current === "dark" ? "light dark" : "dark";
-  setColorSchemeChoice(next);
+  const next: ThemeChoice = current === "light" ? "dark" : "light";
+  setThemeChoice(next);
   return next;
 }
 
 export function ThemeToggle() {
-  const scheme = useSyncExternalStore(subscribeTheme, getClientSnapshot, getServerSnapshot);
+  const choice = useSyncExternalStore(subscribeTheme, getClientSnapshot, getServerSnapshot);
 
   return (
-    <div className="segmented" role="group" aria-label="Color theme">
+    <div className="theme-segmented" role="group" aria-label="Color theme">
       <button
         type="button"
-        className="segmented-btn"
-        aria-pressed={scheme === "light"}
+        className="theme-seg-btn"
+        aria-pressed={choice === "light"}
         aria-label="Light theme"
         title="Light theme"
-        onClick={() => setColorSchemeChoice("light")}
+        onClick={() => setThemeChoice("light")}
       >
-        <Sun size={14} aria-hidden="true" />
+        <Sun size={14} strokeWidth={1.9} aria-hidden="true" />
       </button>
       <button
         type="button"
-        className="segmented-btn"
-        aria-pressed={scheme === "light dark"}
+        className="theme-seg-btn"
+        aria-pressed={choice === "system"}
         aria-label="System theme"
-        title="System theme"
-        onClick={() => setColorSchemeChoice("light dark")}
+        title="Follow system theme"
+        onClick={() => setThemeChoice("system")}
       >
-        <Monitor size={14} aria-hidden="true" />
+        <Monitor size={14} strokeWidth={1.9} aria-hidden="true" />
       </button>
       <button
         type="button"
-        className="segmented-btn"
-        aria-pressed={scheme === "dark"}
+        className="theme-seg-btn"
+        aria-pressed={choice === "dark"}
         aria-label="Dark theme"
         title="Dark theme"
-        onClick={() => setColorSchemeChoice("dark")}
+        onClick={() => setThemeChoice("dark")}
       >
-        <Moon size={14} aria-hidden="true" />
+        <Moon size={14} strokeWidth={1.9} aria-hidden="true" />
       </button>
     </div>
   );

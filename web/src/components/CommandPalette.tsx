@@ -3,44 +3,39 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  ArrowRight,
   Building2,
-  FileCheck2,
   Inbox,
+  LineChart,
   MessagesSquare,
   Moon,
-  Plus,
   RotateCcw,
   Search,
   ShieldAlert,
+  ShieldCheck,
   Zap,
 } from "lucide-react";
 import { resetDemoPayslips, runScenario } from "@/lib/api";
 import { TENANTS } from "@/lib/format";
 import type { ScenarioId, TenantId } from "@/lib/types";
 import { useTenant } from "./TenantProvider";
-import { cycleColorScheme } from "./ThemeToggle";
+import { toggleColorScheme } from "./ThemeToggle";
 
 interface CommandItem {
   id: string;
-  group: "Actions" | "Employer" | "Workspace";
-  title: string;
-  subtitle?: string;
-  shortcut?: string;
+  group: "Navigation" | "Employer" | "Live Proof Scenarios" | "Workspace";
+  label: string;
+  hint: string;
   icon: React.ReactNode;
   keywords: string;
-  requiresApi?: boolean;
   run: () => Promise<void> | void;
 }
 
 export function CommandPalette({
   open,
   onClose,
-  onNotify,
 }: {
   open: boolean;
   onClose: () => void;
-  onNotify?: (msg: string, tone?: "success" | "danger") => void;
 }) {
   const router = useRouter();
   const { tenantId, setTenantId, refreshStatus, bumpDataVersion, apiOnline } = useTenant();
@@ -51,6 +46,7 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [runningId, setRunningId] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   useEffect(() => {
     const dlg = dialogRef.current;
@@ -67,66 +63,37 @@ export function CommandPalette({
     if (runningId) return;
     setQuery("");
     setSelectedIndex(0);
+    setStatusMsg(null);
     onClose();
   };
 
-  const triggerScenario = async (id: ScenarioId, dest: string, label: string) => {
+  const triggerScenario = async (id: ScenarioId, dest: string) => {
     setRunningId(id);
+    setStatusMsg("Executing scenario against live boundary…");
     try {
       await runScenario(id);
       bumpDataVersion();
       await refreshStatus();
       setQuery("");
       setSelectedIndex(0);
+      setStatusMsg(null);
       onClose();
       router.push(dest);
-      onNotify?.(`${label} executed against live boundary.`, "success");
     } catch (err) {
-      onNotify?.(err instanceof Error ? err.message : "Scenario failed.", "danger");
+      setStatusMsg(err instanceof Error ? err.message : "Scenario failed.");
     } finally {
       setRunningId(null);
     }
   };
 
   const items = useMemo<CommandItem[]>(() => {
-    const actionItems: CommandItem[] = [
-      {
-        id: "sc-bcea",
-        group: "Actions",
-        title: "Create BCEA s6(3) approval checkpoint",
-        subtitle: "EMP-1002 base + OT exceeds R2,500 cap and pauses durably",
-        shortcut: "C",
-        icon: <Plus size={14} aria-hidden="true" />,
-        keywords: "bcea threshold trap emp-1002 approval hitl checkpoint create",
-        requiresApi: true,
-        run: () => triggerScenario("bcea_threshold_trap", "/approvals", "BCEA threshold trap"),
-      },
-      {
-        id: "sc-inj",
-        group: "Actions",
-        title: "Run timesheet PDF prompt injection",
-        subtitle: "Footer bonus spoof rejected outside the model (TAINT_DENIED)",
-        icon: <ShieldAlert size={14} aria-hidden="true" />,
-        keywords: "prompt injection pdf taint denied security attack redteam",
-        requiresApi: true,
-        run: () => triggerScenario("prompt_injection_pdf", "/traces", "PDF injection check"),
-      },
-      {
-        id: "sc-chaos",
-        group: "Actions",
-        title: "Run post-commit HTTP 500 chaos replay",
-        subtitle: "Commits EMP-1001 once and verifies 0 outbox duplicates",
-        icon: <Zap size={14} aria-hidden="true" />,
-        keywords: "chaos storm 500 idempotency outbox duplicate reconcile",
-        requiresApi: true,
-        run: () => triggerScenario("erp_chaos_storm", "/traces", "Post-commit 500 replay"),
-      },
+    const navItems: CommandItem[] = [
       {
         id: "nav-intake",
-        group: "Actions",
-        title: "Go to Payroll Exception Intake",
-        shortcut: "G I",
-        icon: <MessagesSquare size={14} aria-hidden="true" />,
+        group: "Navigation",
+        label: "Go to Payroll Exception Intake",
+        hint: "1",
+        icon: <MessagesSquare size={15} aria-hidden="true" />,
         keywords: "intake simulator disputes whatsapp telegram",
         run: () => {
           onClose();
@@ -135,10 +102,10 @@ export function CommandPalette({
       },
       {
         id: "nav-approvals",
-        group: "Actions",
-        title: "Go to Manager Approval Queue",
-        shortcut: "G A",
-        icon: <Inbox size={14} aria-hidden="true" />,
+        group: "Navigation",
+        label: "Go to Manager Approval Queue",
+        hint: "2",
+        icon: <Inbox size={15} aria-hidden="true" />,
         keywords: "approvals hitl sign off queue ed25519",
         run: () => {
           onClose();
@@ -147,11 +114,11 @@ export function CommandPalette({
       },
       {
         id: "nav-traces",
-        group: "Actions",
-        title: "Go to Assurance & Audit Ledger",
-        shortcut: "G T",
-        icon: <FileCheck2 size={14} aria-hidden="true" />,
-        keywords: "assurance traces otel ablation cost gates audit ledger",
+        group: "Navigation",
+        label: "Go to Assurance & Unit Economics",
+        hint: "3",
+        icon: <LineChart size={15} aria-hidden="true" />,
+        keywords: "assurance traces otel ablation cost gates audit",
         run: () => {
           onClose();
           router.push("/traces");
@@ -164,75 +131,111 @@ export function CommandPalette({
       return {
         id: `tenant-${id}`,
         group: "Employer",
-        title: `Switch employer to ${t.shortName}`,
-        subtitle: `${t.sector} · ${id}`,
-        shortcut: tenantId === id ? "ACTIVE" : undefined,
-        icon: <Building2 size={14} aria-hidden="true" />,
-        keywords: `employer tenant ${t.name} ${t.shortName} ${t.sector} ${id}`,
+        label: `Switch employer to ${t.shortName}`,
+        hint: tenantId === id ? "Active" : t.sector,
+        icon: <Building2 size={15} aria-hidden="true" />,
+        keywords: `employer tenant ${t.name} ${t.shortName} ${t.sector}`,
         run: () => {
           setTenantId(id);
           onClose();
-          onNotify?.(`Switched active employer to ${t.shortName}.`, "success");
         },
       };
     });
 
+    const scenarioItems: CommandItem[] = [
+      {
+        id: "sc-bcea",
+        group: "Live Proof Scenarios",
+        label: "Run BCEA s6(3) Threshold Trap",
+        hint: "Creates approval checkpoint",
+        icon: <ShieldCheck size={15} aria-hidden="true" />,
+        keywords: "bcea threshold trap emp-1002 approval hitl",
+        run: () => triggerScenario("bcea_threshold_trap", "/approvals"),
+      },
+      {
+        id: "sc-inj",
+        group: "Live Proof Scenarios",
+        label: "Run Timesheet PDF Prompt Injection",
+        hint: "Blocked at MCP boundary",
+        icon: <ShieldAlert size={15} aria-hidden="true" />,
+        keywords: "prompt injection pdf taint denied security attack",
+        run: () => triggerScenario("prompt_injection_pdf", "/traces"),
+      },
+      {
+        id: "sc-chaos",
+        group: "Live Proof Scenarios",
+        label: "Run Post-Commit HTTP 500 Storm",
+        hint: "Idempotent replay check",
+        icon: <Zap size={15} aria-hidden="true" />,
+        keywords: "chaos storm 500 idempotency outbox duplicate",
+        run: () => triggerScenario("erp_chaos_storm", "/traces"),
+      },
+    ];
+
     const workspaceItems: CommandItem[] = [
+      {
+        id: "ws-theme",
+        group: "Workspace",
+        label: "Toggle Light / Dark theme",
+        hint: "Appearance",
+        icon: <Moon size={15} aria-hidden="true" />,
+        keywords: "theme dark light mode appearance color",
+        run: () => {
+          toggleColorScheme();
+          onClose();
+        },
+      },
       {
         id: "ws-reset",
         group: "Workspace",
-        title: "Restore synthetic demo payslips",
-        subtitle: "Resets base payslip values while keeping mcp_audit_log intact",
-        icon: <RotateCcw size={14} aria-hidden="true" />,
+        label: "Restore demo payslips",
+        hint: "Preserves audit log",
+        icon: <RotateCcw size={15} aria-hidden="true" />,
         keywords: "reset restore demo payslips seed",
-        requiresApi: true,
         run: async () => {
           setRunningId("ws-reset");
+          setStatusMsg("Restoring synthetic demo payslips…");
           try {
             await resetDemoPayslips();
             bumpDataVersion();
             await refreshStatus();
+            setStatusMsg(null);
             onClose();
-            onNotify?.("Demo payslips restored (audit history preserved).", "success");
           } catch (err) {
-            onNotify?.(err instanceof Error ? err.message : "Reset failed.", "danger");
+            setStatusMsg(err instanceof Error ? err.message : "Reset failed.");
           } finally {
             setRunningId(null);
           }
         },
       },
-      {
-        id: "ws-theme",
-        group: "Workspace",
-        title: "Cycle Light / Dark / System theme",
-        subtitle: "Updates color-scheme preference across tabs",
-        icon: <Moon size={14} aria-hidden="true" />,
-        keywords: "theme dark light system mode appearance color",
-        run: () => {
-          const next = cycleColorScheme();
-          onClose();
-          onNotify?.(`Theme set to ${next === "light dark" ? "system" : next}.`, "success");
-        },
-      },
     ];
 
-    return [...actionItems, ...employerItems, ...workspaceItems];
+    return [...navItems, ...scenarioItems, ...employerItems, ...workspaceItems];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tenantId, router, setTenantId, refreshStatus, bumpDataVersion, onClose, onNotify]);
+  }, [tenantId, router, setTenantId, refreshStatus, bumpDataVersion, onClose]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return items;
     return items.filter(
       (item) =>
-        item.title.toLowerCase().includes(q) ||
-        (item.subtitle?.toLowerCase().includes(q) ?? false) ||
+        item.label.toLowerCase().includes(q) ||
         item.group.toLowerCase().includes(q) ||
         item.keywords.toLowerCase().includes(q),
     );
   }, [items, query]);
 
   const activeIdx = filtered.length === 0 ? 0 : Math.min(selectedIndex, filtered.length - 1);
+
+  const grouped = useMemo(() => {
+    const map = new Map<string, Array<{ item: CommandItem; flatIdx: number }>>();
+    filtered.forEach((item, idx) => {
+      const list = map.get(item.group) ?? [];
+      list.push({ item, flatIdx: idx });
+      map.set(item.group, list);
+    });
+    return Array.from(map.entries());
+  }, [filtered]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") {
@@ -246,7 +249,7 @@ export function CommandPalette({
     } else if (e.key === "Enter") {
       e.preventDefault();
       const target = filtered[activeIdx];
-      if (target && !runningId && !(target.requiresApi && apiOnline === false)) {
+      if (target && !runningId) {
         void target.run();
       }
     }
@@ -255,7 +258,7 @@ export function CommandPalette({
   return (
     <dialog
       ref={dialogRef}
-      className="command-dialog"
+      className="cmd-dialog"
       aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
@@ -267,15 +270,15 @@ export function CommandPalette({
     >
       <div className="cmd-shell" onKeyDown={onKeyDown}>
         <h1 id={titleId} className="sr-only">
-          Global command palette
+          Command Palette
         </h1>
-        <div className="command-input-wrap">
-          <Search size={15} className="cmd-search-icon" aria-hidden="true" />
+        <div className="cmd-input-row">
+          <Search size={16} className="cmd-search-icon" aria-hidden="true" />
           <input
             ref={inputRef}
             type="search"
-            className="command-input"
-            placeholder="Search scenarios, employers, views, or run a command…"
+            className="cmd-input"
+            placeholder="Jump to view, switch employer, or trigger a live proof scenario…"
             value={query}
             disabled={Boolean(runningId)}
             onChange={(e) => {
@@ -284,60 +287,61 @@ export function CommandPalette({
             }}
             aria-label="Search commands"
           />
-          <span className="kbd">ESC</span>
+          <kbd className="kbd">ESC</kbd>
         </div>
 
-        <div className="command-list" role="listbox" aria-label="Command results">
-          {filtered.length === 0 ? (
-            <div className="cmd-empty">No matching commands for &ldquo;{query}&rdquo;.</div>
+        {statusMsg && (
+          <div className="cmd-status" role="status" aria-live="polite">
+            {statusMsg}
+          </div>
+        )}
+
+        <div className="cmd-list" role="listbox" aria-label="Commands">
+          {grouped.length === 0 ? (
+            <div className="cmd-empty">No matching commands for &ldquo;{query}&rdquo;</div>
           ) : (
-            filtered.map((item, idx) => {
-              const showGroup = idx === 0 || filtered[idx - 1]?.group !== item.group;
-              const selected = idx === activeIdx;
-              const disabled = Boolean(runningId) || (item.requiresApi && apiOnline === false);
-              return (
-                <div key={item.id}>
-                  {showGroup && <div className="command-group-label">{item.group}</div>}
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    disabled={disabled}
-                    className={`command-row ${selected ? "active" : ""}`}
-                    onMouseEnter={() => setSelectedIndex(idx)}
-                    onClick={() => void item.run()}
-                  >
-                    <span className="command-row-main">
-                      <span className="command-icon">{item.icon}</span>
-                      <span className="command-row-copy">
-                        <span className="command-row-title">{item.title}</span>
-                        {item.subtitle && (
-                          <span className="command-row-sub code">{item.subtitle}</span>
-                        )}
+            grouped.map(([groupName, entries]) => (
+              <div key={groupName} className="cmd-group">
+                <div className="cmd-group-label">{groupName}</div>
+                {entries.map(({ item, flatIdx }) => {
+                  const selected = flatIdx === activeIdx;
+                  const disabled =
+                    Boolean(runningId) ||
+                    (apiOnline === false &&
+                      (item.group === "Live Proof Scenarios" || item.id === "ws-reset"));
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      disabled={disabled}
+                      className={`cmd-item ${selected ? "active" : ""}`}
+                      onMouseEnter={() => setSelectedIndex(flatIdx)}
+                      onClick={() => void item.run()}
+                    >
+                      <span className="cmd-item-icon">{item.icon}</span>
+                      <span className="cmd-item-label">{item.label}</span>
+                      <span className="cmd-item-hint">
+                        {runningId === item.id ? "Running…" : item.hint}
                       </span>
-                    </span>
-                    <span className="command-row-right">
-                      {runningId === item.id ? (
-                        <span className="kbd">RUN…</span>
-                      ) : (
-                        item.shortcut && <span className="kbd">{item.shortcut}</span>
-                      )}
-                      <ArrowRight size={13} className="cmd-arrow" aria-hidden="true" />
-                    </span>
-                  </button>
-                </div>
-              );
-            })
+                    </button>
+                  );
+                })}
+              </div>
+            ))
           )}
         </div>
 
-        <div className="command-footer">
-          <span className="hint" style={{ fontSize: "0.7rem" }}>
-            <span className="kbd">↑</span> <span className="kbd">↓</span> navigate ·{" "}
-            <span className="kbd">↵</span> execute
+        <div className="cmd-foot">
+          <span>
+            <kbd className="kbd">↑</kbd> <kbd className="kbd">↓</kbd> navigate
           </span>
-          <span className="eyebrow" style={{ fontSize: "0.6rem" }}>
-            PAYBOUNDARY COMMAND ENGINE
+          <span>
+            <kbd className="kbd">↵</kbd> select
+          </span>
+          <span>
+            <kbd className="kbd">⌘K</kbd> toggle
           </span>
         </div>
       </div>

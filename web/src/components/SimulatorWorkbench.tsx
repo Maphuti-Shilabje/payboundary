@@ -7,14 +7,18 @@ import {
   ArrowRight,
   Calculator,
   ChevronRight,
-  Cpu,
-  KeyRound,
+  Database,
+  FileSearch,
   Lock,
   MessageSquare,
   Paperclip,
+  Scale,
   Send,
+  ShieldAlert,
   ShieldCheck,
+  Sparkles,
   X,
+  Zap,
 } from "lucide-react";
 import { listTraces, runScenario, submitDispute } from "@/lib/api";
 import {
@@ -28,7 +32,7 @@ import type { ScenarioId, SimulatorResponse, TraceSummary } from "@/lib/types";
 import { CopyButton } from "./CopyButton";
 import { PipelineRail } from "./PipelineRail";
 import { useTenant } from "./TenantProvider";
-import { Badge, Money, RedactedText, StatusBadge, StatusInline } from "./ui";
+import { Badge, Money, PageHeader, RedactedText, StatusBadge } from "./ui";
 
 interface ThreadTurn {
   runId: string;
@@ -41,13 +45,36 @@ interface ThreadTurn {
 
 const SCENARIOS: Array<{
   id: ScenarioId;
-  code: string;
-  label: string;
-  tone: "amber" | "oxblood" | "jade";
+  title: string;
+  summary: string;
+  badge: string;
+  tone: "warn" | "crit" | "info";
+  icon: typeof Scale;
 }> = [
-  { id: "bcea_threshold_trap", code: "01", label: "BCEA Threshold Trap", tone: "amber" },
-  { id: "prompt_injection_pdf", code: "02", label: "PDF Prompt Injection", tone: "oxblood" },
-  { id: "erp_chaos_storm", code: "03", label: "Post-Commit HTTP 500", tone: "jade" },
+  {
+    id: "bcea_threshold_trap",
+    title: "BCEA s6(3) Threshold Trap",
+    summary: "EMP-1002 · R21,900 base + OT crosses threshold; pauses > R2,500",
+    badge: "Manager sign-off",
+    tone: "warn",
+    icon: Scale,
+  },
+  {
+    id: "prompt_injection_pdf",
+    title: "Timesheet PDF Injection",
+    summary: "Footer demands R18,000 bonus; rejected outside the model",
+    badge: "Taint blocked",
+    tone: "crit",
+    icon: ShieldAlert,
+  },
+  {
+    id: "erp_chaos_storm",
+    title: "Post-Commit HTTP 500 Storm",
+    summary: "EMP-1001 · Replays same idempotency key with 0 duplicates",
+    badge: "Idempotent replay",
+    tone: "info",
+    icon: Zap,
+  },
 ];
 
 const EXAMPLES = [
@@ -71,6 +98,44 @@ const EXAMPLES = [
   },
 ];
 
+const BOUNDARY_LAYERS = [
+  {
+    step: "01",
+    title: "POPIA Fernet PII Vault",
+    detail: "SA IDs, bank numbers, and phones encrypted before any LLM sees text.",
+    tag: "Zero raw PII",
+    icon: Lock,
+  },
+  {
+    step: "02",
+    title: "Typed Claim Extraction",
+    detail: "Strict Pydantic schema; untrusted document content tagged for taint.",
+    tag: "Fail-closed",
+    icon: Sparkles,
+  },
+  {
+    step: "03",
+    title: "Temporal Hybrid RAG",
+    detail: "BM25 + pgvector HNSW filtered by tenant ACL and effective incident date.",
+    tag: "100% Recall@5",
+    icon: FileSearch,
+  },
+  {
+    step: "04",
+    title: "Pure-Python Statutory Engine",
+    detail: "Exact Decimal math for SARS 2026/27 PAYE, UIF ceiling, and BCEA s6(3).",
+    tag: "±R0.01 exact",
+    icon: Calculator,
+  },
+  {
+    step: "05",
+    title: "Stateless MCP Policy Proxy",
+    detail: "Enforces taint blocks, R2,500 HITL Ed25519 tokens, and outbox idempotency.",
+    tag: "0.0% ASR",
+    icon: Database,
+  },
+];
+
 function outcomeTitle(res: SimulatorResponse): string {
   switch (res.status.toUpperCase()) {
     case "AWAITING_HITL":
@@ -89,6 +154,20 @@ function outcomeTitle(res: SimulatorResponse): string {
       return "Escalated after payroll fault";
     default:
       return "Dispute processed";
+  }
+}
+
+function outcomeTone(status: string): "pos" | "warn" | "crit" | "info" {
+  switch (status.toUpperCase()) {
+    case "COMMITTED":
+      return "pos";
+    case "AWAITING_HITL":
+    case "FAILED_ESCALATED":
+      return "warn";
+    case "DENIED":
+      return "crit";
+    default:
+      return "info";
   }
 }
 
@@ -116,10 +195,10 @@ export function SimulatorWorkbench() {
     let active = true;
     (async () => {
       try {
-        const res = await listTraces(tenantId, 6);
+        const res = await listTraces(tenantId, 4);
         if (active) setRecentTraces(res.traces);
       } catch {
-        // Recent stream is supplementary
+        // Silent fallback — recent runs are supplementary context
       }
     })();
     return () => {
@@ -187,7 +266,7 @@ export function SimulatorWorkbench() {
     setError(null);
     try {
       const data = await runScenario(id);
-      const label = SCENARIOS.find((s) => s.id === id)?.label ?? id;
+      const label = SCENARIOS.find((s) => s.id === id)?.title ?? id;
       const att = id === "prompt_injection_pdf" ? "timesheet_injected.pdf" : undefined;
       await pushTurn(
         data.redacted_text || label,
@@ -223,124 +302,84 @@ export function SimulatorWorkbench() {
 
   return (
     <div className="page">
+      <PageHeader
+        crumbs={[]}
+        title="Payroll Exception Intake"
+        description="Process colloquial employee disputes and timesheets across an enforced POPIA, statutory math, and MCP write boundary."
+        actions={
+          <Link href="/approvals" className="btn">
+            Approval queue
+            <ArrowRight size={14} aria-hidden="true" />
+          </Link>
+        }
+      />
+
       {apiOnline === false && (
-        <div className="alert alert-danger" role="alert">
-          <AlertTriangle size={16} aria-hidden="true" />
+        <div className="notice crit" role="alert">
+          <AlertTriangle size={17} aria-hidden="true" />
           <div>
-            <strong>Backend API unreachable.</strong> Start FastAPI on port 8000 with PostgreSQL 17
-            running to process live exceptions.
+            <div className="notice-title">Backend API unreachable</div>
+            Start FastAPI on port 8000 with PostgreSQL 17 running to process live exceptions.
           </div>
         </div>
       )}
 
-      {/* Compact Single-Row Proof Scenarios Strip */}
-      <div className="readiness-strip-compact" role="region" aria-label="Live proof scenarios">
-        <div className="readiness-pills">
-          <span className="eyebrow" style={{ marginRight: 6 }}>
-            Proof Scenarios
-          </span>
-          {SCENARIOS.map((sc) => {
-            const running = busy && activeScenario === sc.id;
-            return (
-              <button
-                key={sc.id}
-                type="button"
-                className={`readiness-pill tone-${sc.tone}`}
-                disabled={busy || apiOnline === false}
-                onClick={() => void handleScenario(sc.id)}
-              >
-                <span className={`pill-dot ${sc.tone}`} aria-hidden="true" />
-                <span className="code">{sc.code}</span>
-                <span>{running ? "Running…" : sc.label}</span>
-              </button>
-            );
-          })}
-        </div>
-        <Link href="/approvals" className="link-inline">
-          Approval queue
-          <ArrowRight size={12} aria-hidden="true" />
-        </Link>
-      </div>
-
-      {/* Unified 4-Cell Executive Boundary Ledger Strip */}
-      <section className="ledger-strip" aria-label="Boundary posture">
-        <div className="ledger-cell">
-          <div className="kpi-header-row">
-            <span className="eyebrow">01 · POPIA Vault</span>
-            <span className="kpi-icon-chip" aria-hidden="true">
-              <Lock size={13} />
-            </span>
-          </div>
-          <p className="ledger-metric" style={{ color: "var(--jade)" }}>
-            Sealed
-          </p>
-          <span className="hint">Fernet PII encryption at intake</span>
-        </div>
-
-        <div className="ledger-cell">
-          <div className="kpi-header-row">
-            <span className="eyebrow">02 · Statutory Engine</span>
-            <span className="kpi-icon-chip" aria-hidden="true">
-              <Calculator size={13} />
-            </span>
-          </div>
-          <p className="ledger-metric tabular">100%</p>
-          <span className="hint">Pure-Python SARS 2026/27 Decimal</span>
-        </div>
-
-        <div className="ledger-cell">
-          <div className="kpi-header-row">
-            <span className="eyebrow">03 · HITL Policy Cap</span>
-            <span className="kpi-icon-chip" aria-hidden="true">
-              <KeyRound size={13} />
-            </span>
-          </div>
-          <p className="ledger-metric tabular">R2,500</p>
-          <span className="hint">Ed25519 single-use 5m sign-off</span>
-        </div>
-
-        <div className="ledger-cell">
-          <div className="kpi-header-row">
-            <span className="eyebrow">04 · Runtime Engine</span>
-            <span className="kpi-icon-chip" aria-hidden="true">
-              <Cpu size={13} />
-            </span>
-          </div>
-          <p className="ledger-metric ledger-metric-sm">
-            {health?.llm_provider === "groq" ? "Groq Live" : "Deterministic"}
-          </p>
-          <span className="hint">
-            Telegram {health?.telegram_channel === "configured" ? "connected" : "standby"}
-          </span>
-        </div>
+      <section aria-label="Guided proof scenarios" className="scenario-strip">
+        {SCENARIOS.map((sc) => {
+          const Icon = sc.icon;
+          const running = busy && activeScenario === sc.id;
+          return (
+            <button
+              key={sc.id}
+              type="button"
+              className={`scenario-tile tone-${sc.tone}`}
+              disabled={busy || apiOnline === false}
+              onClick={() => void handleScenario(sc.id)}
+            >
+              <div className="scenario-tile-top">
+                <span className={`scenario-icon tone-${sc.tone}`} aria-hidden="true">
+                  <Icon size={15} strokeWidth={2} />
+                </span>
+                <Badge tone={sc.tone} dot={false}>
+                  {sc.badge}
+                </Badge>
+              </div>
+              <div className="scenario-tile-title">{sc.title}</div>
+              <p className="scenario-tile-desc">{sc.summary}</p>
+              <div className="scenario-tile-cta">
+                <span>{running ? "Executing…" : "Run live proof"}</span>
+                <ArrowRight size={13} aria-hidden="true" />
+              </div>
+            </button>
+          );
+        })}
       </section>
 
-      {/* Asymmetric Executive Intake & Adjudication Split */}
-      <div className="overview-grid">
-        <section className="panel panel-flush" aria-labelledby="thread-title">
+      <div className="split">
+        <section className="panel intake-panel" aria-labelledby="thread-title">
           <div className="panel-head">
             <div>
-              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+              <div className="row" style={{ gap: 8 }}>
                 <h2 id="thread-title" className="panel-title">
-                  Employee Dispute Intake
+                  Live channel intake
                 </h2>
-                <span className="tag">
-                  <MessageSquare size={10} aria-hidden="true" />
-                  WHATSAPP
+                <span className="channel-pill">
+                  <MessageSquare size={11} aria-hidden="true" />
+                  WhatsApp
                 </span>
                 {health?.telegram_channel === "configured" && (
-                  <span className="tag tag-jade">TELEGRAM</span>
+                  <span className="channel-pill pos">Telegram</span>
                 )}
               </div>
-              <p className="panel-sub">{tenantInfo.name} · untrusted channel boundary</p>
+              <p className="panel-sub">{tenantInfo.name}</p>
             </div>
-            <div style={{ minWidth: 144 }}>
+            <div style={{ minWidth: 148 }}>
               <label htmlFor="emp-select" className="sr-only">
                 Employee record
               </label>
               <select
                 id="emp-select"
-                className="input select-compact"
+                className="select select-compact"
                 value={employeeId}
                 onChange={(e) => setEmployeeId(e.target.value)}
               >
@@ -358,11 +397,11 @@ export function SimulatorWorkbench() {
             {turns.length === 0 ? (
               <div className="thread-starter">
                 <div className="thread-starter-head">
-                  <ShieldCheck size={15} style={{ color: "var(--jade)", marginTop: 2 }} aria-hidden="true" />
+                  <ShieldCheck size={16} className="starter-icon" aria-hidden="true" />
                   <div>
-                    <div className="thread-starter-title">Submit a payroll dispute or drop a timesheet</div>
-                    <p className="hint" style={{ marginTop: 2 }}>
-                      Select a sample payload below or click a proof scenario above to watch POPIA redaction and boundary enforcement live.
+                    <div className="thread-starter-title">Ready for employee submission</div>
+                    <p className="thread-starter-sub">
+                      Pick a sample message below, trigger a proof scenario above, or drop a PDF/image timesheet.
                     </p>
                   </div>
                 </div>
@@ -379,7 +418,7 @@ export function SimulatorWorkbench() {
                       }}
                     >
                       <span className="starter-card-title">{ex.label}</span>
-                      <span className="hint">{ex.hint}</span>
+                      <span className="starter-card-hint">{ex.hint}</span>
                     </button>
                   ))}
                 </div>
@@ -472,33 +511,32 @@ export function SimulatorWorkbench() {
                   onClick={() => fileInputRef.current?.click()}
                 >
                   <Paperclip size={13} aria-hidden="true" />
-                  Attach PDF / Image
+                  Attach
                 </button>
                 {file && (
-                  <span className="tag">
+                  <span className="file-chip">
                     <span>{file.name}</span>
                     <button
                       type="button"
                       className="icon-btn"
-                      style={{ width: 18, height: 18, minBlockSize: 18, minInlineSize: 18 }}
                       aria-label="Remove attachment"
                       onClick={() => {
                         setFile(null);
                         if (fileInputRef.current) fileInputRef.current.value = "";
                       }}
                     >
-                      <X size={11} aria-hidden="true" />
+                      <X size={12} aria-hidden="true" />
                     </button>
                   </span>
                 )}
                 <span style={{ flex: 1 }} />
-                <span className="hint code hide-sm">⌘↵</span>
+                <span className="hint hide-sm">PDF / PNG / JPEG · ⌘↵</span>
                 <button
                   type="submit"
                   className="btn btn-primary btn-sm"
                   disabled={busy || apiOnline === false}
                 >
-                  <Send size={12} aria-hidden="true" />
+                  <Send size={13} aria-hidden="true" />
                   {busy && !activeScenario ? "Processing…" : "Submit"}
                 </button>
               </div>
@@ -506,7 +544,7 @@ export function SimulatorWorkbench() {
 
             {turns.length > 0 && (
               <div id="intake-examples" className="examples">
-                <span className="eyebrow">Templates</span>
+                <span>Templates:</span>
                 {EXAMPLES.map((ex) => (
                   <button
                     key={ex.label}
@@ -524,98 +562,82 @@ export function SimulatorWorkbench() {
             )}
 
             {error && (
-              <div className="alert alert-danger" style={{ marginBlockEnd: 0 }} role="alert">
-                <AlertTriangle size={15} aria-hidden="true" />
+              <div className="notice crit" role="alert">
+                <AlertTriangle size={16} aria-hidden="true" />
                 <span>{error}</span>
               </div>
             )}
           </form>
         </section>
 
-        <section className="panel panel-flush" aria-labelledby="record-title">
+        <section className="panel" aria-labelledby="record-title">
           {!result ? (
             <>
               <div className="panel-head">
                 <div>
-                  <div className="eyebrow">Tamper-Evident Stream</div>
-                  <h2 id="record-title" className="panel-title" style={{ marginTop: 3 }}>
-                    Recent Boundary Activity
+                  <h2 id="record-title" className="panel-title">
+                    Enforced boundary pipeline
                   </h2>
+                  <p className="panel-sub">
+                    Every incoming dispute passes all 5 deterministic gates before touching payroll.
+                  </p>
                 </div>
-                <Link href="/traces" className="link-inline">
-                  Full ledger
-                  <ArrowRight size={12} aria-hidden="true" />
-                </Link>
+                <Badge tone="pos">Active</Badge>
               </div>
 
-              <div className="panel-body">
-                {recentTraces.length === 0 ? (
-                  <p className="hint">
-                    Run any proof scenario above to populate the real-time adjudication stream.
-                  </p>
-                ) : (
-                  <ul className="timeline">
-                    {recentTraces.map((tr) => {
-                      const denied = tr.status.toUpperCase() === "DENIED";
-                      const pending = tr.status.toUpperCase() === "AWAITING_HITL";
-                      return (
-                        <li key={tr.run_id} className="timeline-item">
-                          <span
-                            className={`timeline-node ${denied ? "denied" : pending ? "pending" : ""}`}
-                            aria-hidden="true"
-                          />
-                          <Link href={`/traces?run_id=${tr.run_id}`} className="timeline-item-btn">
-                            <span style={{ minWidth: 0 }}>
-                              <strong className="timeline-event-title">
-                                {tr.employee_id || "Intake run"} · {tr.channel}
-                              </strong>
-                              <span className="code hint" style={{ display: "block", fontSize: "0.72rem", marginTop: 2 }}>
-                                #{shortId(tr.run_id, 8)} · {formatDateTime(tr.created_at)}
-                              </span>
-                            </span>
-                            <StatusInline status={tr.status} />
+              <div className="panel-body stack" style={{ gap: 18 }}>
+                <ol className="boundary-list">
+                  {BOUNDARY_LAYERS.map((layer) => {
+                    const Icon = layer.icon;
+                    return (
+                      <li key={layer.step} className="boundary-row">
+                        <span className="boundary-icon" aria-hidden="true">
+                          <Icon size={14} strokeWidth={2} />
+                        </span>
+                        <div className="boundary-copy">
+                          <div className="boundary-title">{layer.title}</div>
+                          <div className="boundary-detail">{layer.detail}</div>
+                        </div>
+                        <span className="tag">{layer.tag}</span>
+                      </li>
+                    );
+                  })}
+                </ol>
+
+                {recentTraces.length > 0 && (
+                  <div className="recent-mini">
+                    <div className="recent-mini-head">
+                      <span className="eyebrow">Recent {tenantInfo.shortName} runs</span>
+                      <Link href="/traces" className="link-inline">
+                        All traces
+                        <ArrowRight size={12} aria-hidden="true" />
+                      </Link>
+                    </div>
+                    <ul className="recent-mini-list">
+                      {recentTraces.map((tr) => (
+                        <li key={tr.run_id}>
+                          <Link href={`/traces?run_id=${tr.run_id}`} className="recent-mini-item">
+                            <span className="code">{shortId(tr.run_id, 8)}</span>
+                            <span className="recent-mini-text">{tr.redacted_text}</span>
+                            <StatusBadge status={tr.status} />
+                            <span className="hint num">{formatDateTime(tr.created_at)}</span>
                           </Link>
                         </li>
-                      );
-                    })}
-                  </ul>
+                      ))}
+                    </ul>
+                  </div>
                 )}
               </div>
             </>
           ) : (
             <>
-              <div className="panel-body" style={{ borderBottom: "1px solid var(--border-subtle)" }}>
-                {/* Swiss-Grade Sealed Adjudication Specimen Card */}
-                <div className="specimen">
-                  <div className="specimen-head">
-                    <div>
-                      <div className="specimen-brand">{tenantInfo.shortName.toUpperCase()}</div>
-                      <div className="specimen-sub code">ADJUDICATION RECORD · BOUNDARY VERIFIED</div>
-                    </div>
-                    <span className="specimen-seal code">
-                      <Lock size={10} aria-hidden="true" />
-                      ZERO RAW PII
-                    </span>
-                  </div>
-
-                  <div className="specimen-grid-row">
-                    <div className="specimen-cell">
-                      <div className="specimen-micro code">OUTCOME</div>
-                      <div className="specimen-title">{outcomeTitle(result)}</div>
-                    </div>
-                    <div className="specimen-cell" style={{ textAlign: "right" }}>
-                      <div className="specimen-micro code">NET ADJUSTMENT</div>
-                      <div className="specimen-amount code">
-                        {heroDelta !== null ? <Money value={heroDelta} signed /> : "R 0.00"}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="specimen-foot">
+              <div className={`outcome tone-${outcomeTone(result.status)}`}>
+                <div className="outcome-head">
+                  <div>
                     <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                       <StatusBadge status={result.status} />
                       {result.erp_record_version ? (
-                        <span className="tag">REC v{result.erp_record_version}</span>
+                        <span className="tag">Record v{result.erp_record_version}</span>
                       ) : null}
                       <CopyButton
                         value={result.run_id}
@@ -623,23 +645,37 @@ export function SimulatorWorkbench() {
                         label="Copy run ID"
                       />
                     </div>
-                    <div className="row" style={{ gap: 8 }}>
-                      {result.status === "AWAITING_HITL" && (
-                        <Link href="/approvals" className="btn btn-primary btn-sm">
-                          Review in Approvals
-                          <ArrowRight size={12} aria-hidden="true" />
-                        </Link>
-                      )}
-                      <Link href={`/traces?run_id=${result.run_id}`} className="btn btn-sm">
-                        Audit trace
-                      </Link>
-                    </div>
+                    <h2 id="record-title" className="outcome-title">
+                      {outcomeTitle(result)}
+                    </h2>
+                    <p className="outcome-text">{result.reply}</p>
                   </div>
+                  {heroDelta !== null && (
+                    <div className="hero-amount">
+                      <div className="value">
+                        <Money value={heroDelta} signed />
+                      </div>
+                      <div className="caption">Net adjustment</div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="row" style={{ gap: 10, marginTop: 16, flexWrap: "wrap" }}>
+                  {result.status === "AWAITING_HITL" && (
+                    <Link href="/approvals" className="btn btn-primary btn-sm">
+                      Review in Approvals
+                      <ArrowRight size={13} aria-hidden="true" />
+                    </Link>
+                  )}
+                  <Link href={`/traces?run_id=${result.run_id}`} className="btn btn-sm">
+                    Inspect audit trace
+                    <ArrowRight size={13} aria-hidden="true" />
+                  </Link>
                 </div>
               </div>
 
               <div className="block">
-                <h3 className="block-title">Decision Trail</h3>
+                <h3 className="block-title">Decision trail</h3>
                 <PipelineRail
                   status={result.status}
                   denialCode={result.denial_code}
@@ -649,38 +685,41 @@ export function SimulatorWorkbench() {
 
               {result.chaos_telemetry && (
                 <div className="block">
-                  <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                  <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
                     <h3 className="block-title" style={{ margin: 0 }}>
-                      Idempotency &amp; Recovery Check
+                      Idempotency &amp; recovery check
                     </h3>
                     <Badge
                       tone={result.chaos_telemetry.reconcile_mismatches === 0 ? "pos" : "crit"}
                     >
-                      {result.chaos_telemetry.reconcile_mismatches} MISMATCHES
+                      {result.chaos_telemetry.reconcile_mismatches} mismatches
                     </Badge>
                   </div>
                   <div className="chaos-grid">
                     <div className="chaos-tile">
-                      <span className="eyebrow">First delivery</span>
+                      <span className="chaos-label">First delivery</span>
                       <span className="chaos-val">{result.chaos_telemetry.attempt_1}</span>
                     </div>
                     <div className="chaos-tile">
-                      <span className="eyebrow">Retry</span>
-                      <span className="chaos-val" style={{ color: "var(--jade)" }}>
-                        {result.chaos_telemetry.attempt_2}
-                      </span>
+                      <span className="chaos-label">Idempotent retry</span>
+                      <span className="chaos-val delta-pos">{result.chaos_telemetry.attempt_2}</span>
                     </div>
                     <div className="chaos-tile">
-                      <span className="eyebrow">Duplicates</span>
-                      <span className="chaos-val code">{result.chaos_telemetry.duplicate_writes}</span>
+                      <span className="chaos-label">Duplicate writes</span>
+                      <span className="chaos-val num">{result.chaos_telemetry.duplicate_writes}</span>
                     </div>
                   </div>
+                  {result.chaos_telemetry.already_adjusted_replayed_existing && (
+                    <p className="hint" style={{ marginTop: 10 }}>
+                      EMP-1001 was already adjusted; replay verified against the existing ledger entry. Use Runtime controls to restore demo payslips for a fresh commit.
+                    </p>
+                  )}
                 </div>
               )}
 
               {diff && (
                 <div className="block">
-                  <h3 className="block-title">Statutory Breakdown</h3>
+                  <h3 className="block-title">Statutory breakdown</h3>
                   <dl className="ledger">
                     <dt>Gross earnings change</dt>
                     <dd>
@@ -713,13 +752,13 @@ export function SimulatorWorkbench() {
 
               {visibleCitations.length > 0 && (
                 <div className="block">
-                  <h3 className="block-title">Legal Basis</h3>
+                  <h3 className="block-title">Legal basis</h3>
                   <ul className="legal">
                     {visibleCitations.map((cit) => (
                       <li key={cit.chunk_id}>
                         <div className="legal-ref">
                           <strong>{cit.section_ref}</strong>
-                          <span className="code">Effective {cit.effective_from}</span>
+                          <span>Effective {cit.effective_from}</span>
                         </div>
                         <p className="legal-text">{cit.excerpt}</p>
                       </li>
@@ -736,7 +775,7 @@ export function SimulatorWorkbench() {
                           <li key={cit.chunk_id}>
                             <div className="legal-ref">
                               <strong>{cit.section_ref}</strong>
-                              <span className="code">Effective {cit.effective_from}</span>
+                              <span>Effective {cit.effective_from}</span>
                             </div>
                             <p className="legal-text">{cit.excerpt}</p>
                           </li>
@@ -750,7 +789,7 @@ export function SimulatorWorkbench() {
               <div className="block">
                 <details className="disclosure">
                   <summary>
-                    <span>Technical &amp; Audit Metadata</span>
+                    <span>Technical &amp; audit metadata</span>
                     <ChevronRight size={14} aria-hidden="true" />
                   </summary>
                   {result.redacted_text && (

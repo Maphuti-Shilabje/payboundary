@@ -2,22 +2,23 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import {
   Check,
   ChevronDown,
+  ChevronRight,
   Cpu,
-  FileCheck2,
   Inbox,
+  LineChart,
   Menu,
   MessagesSquare,
-  Plus,
   RotateCcw,
   Search,
+  Send,
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { resetDemoPayslips, runScenario } from "@/lib/api";
+import { resetDemoPayslips } from "@/lib/api";
 import { TENANTS } from "@/lib/format";
 import type { TenantId } from "@/lib/types";
 import { CommandPalette } from "./CommandPalette";
@@ -52,53 +53,39 @@ function getSidebarServerSnapshot(): boolean {
 
 function BrandMark() {
   return (
-    <svg className="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-      <rect width="32" height="32" rx="7" fill="#141312" />
-      <rect x="0.75" y="0.75" width="30.5" height="30.5" rx="6.25" stroke="#F4F3EF" strokeOpacity="0.16" strokeWidth="1.2" />
+    <svg className="brand-mark" viewBox="0 0 30 30" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="pb-mark-bg" x1="0" y1="0" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#17614e" />
+          <stop offset="100%" stopColor="#092921" />
+        </linearGradient>
+        <linearGradient id="pb-mark-gold" x1="16" y1="19" x2="23" y2="23" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#e4c37b" />
+          <stop offset="100%" stopColor="#b88a3e" />
+        </linearGradient>
+      </defs>
+      <rect x="0.5" y="0.5" width="29" height="29" rx="7.5" fill="url(#pb-mark-bg)" stroke="rgba(255,255,255,0.16)" />
       <path
-        d="M10 9h7.8a4.5 4.5 0 0 1 0 9H12.5v5"
-        stroke="#F4F3EF"
-        strokeWidth="2.3"
+        d="M9 8.5h7.4a4.2 4.2 0 0 1 0 8.4H11.6v4.6"
+        stroke="#f3f6f4"
+        strokeWidth="2.1"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <path d="M18.2 22.8h4.3" stroke="#2EB685" strokeWidth="2.4" strokeLinecap="round" />
+      <path
+        d="M17.5 21.5h3.8"
+        stroke="url(#pb-mark-gold)"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
 
-const ROUTE_META: Array<{
-  href: string;
-  group: "OPERATIONS" | "GOVERNANCE & LEDGER";
-  title: string;
-  subtitle: string;
-  short: string;
-  icon: typeof MessagesSquare;
-}> = [
-  {
-    href: "/",
-    group: "OPERATIONS",
-    title: "Payroll Exception Intake",
-    subtitle: "POPIA-vaulted dispute adjudication, SARS 2026/27 math, and MCP write boundary.",
-    short: "Intake",
-    icon: MessagesSquare,
-  },
-  {
-    href: "/approvals",
-    group: "OPERATIONS",
-    title: "Manager Approval Queue",
-    subtitle: "Durable PostgreSQL checkpoints bound to single-use Ed25519 manager sign-off.",
-    short: "Approvals",
-    icon: Inbox,
-  },
-  {
-    href: "/traces",
-    group: "GOVERNANCE & LEDGER",
-    title: "Assurance & Audit Ledger",
-    subtitle: "Append-only policy audit log, OTel execution traces, and 5-arm unit economics.",
-    short: "Assurance",
-    icon: FileCheck2,
-  },
+const ROUTE_META: Array<{ href: string; label: string; short: string; key: string; icon: typeof MessagesSquare }> = [
+  { href: "/", label: "Payroll Exception Intake", short: "Intake", key: "1", icon: MessagesSquare },
+  { href: "/approvals", label: "Manager Approval Queue", short: "Approvals", key: "2", icon: Inbox },
+  { href: "/traces", label: "Assurance & Unit Economics", short: "Assurance", key: "3", icon: LineChart },
 ];
 
 export function ConsoleShell({ children }: { children: React.ReactNode }) {
@@ -111,12 +98,10 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [envOpen, setEnvOpen] = useState(false);
-  const [creatingCheckpoint, setCreatingCheckpoint] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
-  const [toast, setToast] = useState<{ msg: string; tone: "success" | "danger" } | null>(null);
+  const [resetMsg, setResetMsg] = useState<string | null>(null);
 
   const envDialogRef = useRef<HTMLDialogElement | null>(null);
-  const toastTimerRef = useRef<number | null>(null);
   const envTitleId = useId();
 
   const desktopCollapsed = useSyncExternalStore(
@@ -124,18 +109,6 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
     getSidebarSnapshot,
     getSidebarServerSnapshot,
   );
-
-  const showToast = useCallback((msg: string, tone: "success" | "danger" = "success") => {
-    setToast({ msg, tone });
-    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 4200);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-    };
-  }, []);
 
   const activeTenant = TENANTS[tenantId];
   const activeRoute =
@@ -159,8 +132,6 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
   }, [envOpen]);
 
   useEffect(() => {
-    let chordG = false;
-    let chordTimer: number | null = null;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -179,54 +150,36 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
         return;
       }
       if (cmdOpen || envOpen) return;
-      const k = e.key.toLowerCase();
-      if (chordG) {
-        chordG = false;
-        if (chordTimer !== null) window.clearTimeout(chordTimer);
-        if (k === "i") router.push("/");
-        else if (k === "a") router.push("/approvals");
-        else if (k === "t") router.push("/traces");
-        return;
-      }
-      if (k === "g") {
-        chordG = true;
-        chordTimer = window.setTimeout(() => {
-          chordG = false;
-        }, 700);
-      }
+      if (e.key === "1") router.push("/");
+      else if (e.key === "2") router.push("/approvals");
+      else if (e.key === "3") router.push("/traces");
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      if (chordTimer !== null) window.clearTimeout(chordTimer);
-    };
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, [cmdOpen, envOpen, router]);
 
-  const handleQuickCheckpoint = async () => {
-    setCreatingCheckpoint(true);
-    try {
-      await runScenario("bcea_threshold_trap");
-      bumpDataVersion();
-      await refreshStatus();
-      router.push("/approvals");
-      showToast("BCEA threshold checkpoint paused for Ed25519 sign-off.", "success");
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "Could not create checkpoint.", "danger");
-    } finally {
-      setCreatingCheckpoint(false);
-    }
-  };
+  const statusTone = apiOnline === true ? "pos" : apiOnline === false ? "crit" : "warn";
+  const statusText =
+    apiOnline === true
+      ? "Operational"
+      : apiOnline === false
+        ? "Offline"
+        : "Connecting";
+
+  const llmLabel =
+    health?.llm_provider === "groq" ? "Groq Live" : "Deterministic";
+  const telegramOn = health?.telegram_channel === "configured";
 
   const handleReset = async () => {
     setResetBusy(true);
+    setResetMsg(null);
     try {
       await resetDemoPayslips();
       await refreshStatus();
       bumpDataVersion();
-      setEnvOpen(false);
-      showToast("Synthetic demo payslips restored (audit history intact).", "success");
+      setResetMsg("Synthetic demo payslips restored. Audit history preserved.");
     } catch {
-      showToast("Reset unavailable while backend is unreachable.", "danger");
+      setResetMsg("Reset unavailable while backend is unreachable.");
     } finally {
       setResetBusy(false);
     }
@@ -235,69 +188,67 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
   const cycleEmployer = () => {
     const ids = Object.keys(TENANTS) as TenantId[];
     const idx = ids.indexOf(tenantId);
-    const next = ids[(idx + 1) % ids.length];
-    setTenantId(next);
-    showToast(`Switched active employer to ${TENANTS[next].shortName}.`, "success");
+    setTenantId(ids[(idx + 1) % ids.length]);
   };
 
-  const llmLabel = health?.llm_provider === "groq" ? "Groq Live" : "Deterministic";
-  const telegramOn = health?.telegram_channel === "configured";
-  const managerEmail =
-    tenantId === "tenant_logistics_za" ? "ops.highveld@payboundary.za" : "ops.capemetro@payboundary.za";
-
-  const opsNav = ROUTE_META.filter((r) => r.group === "OPERATIONS");
-  const govNav = ROUTE_META.filter((r) => r.group === "GOVERNANCE & LEDGER");
-
   return (
-    <div className={`workspace-shell ${desktopCollapsed ? "shell--collapsed" : ""}`}>
+    <div className={`shell ${desktopCollapsed ? "shell--collapsed" : ""}`}>
       <aside id="sidebar" className={`sidebar ${menuOpen ? "open" : ""}`}>
-        <div>
-          <button
-            type="button"
-            className="brand brand-toggle"
-            aria-expanded={!desktopCollapsed}
-            aria-controls="sidebar"
-            aria-label={desktopCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            title={desktopCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            onClick={toggleDesktopSidebar}
-          >
-            <BrandMark />
-            <span className="brand-copy">
-              <span className="brand-word">PAYBOUNDARY</span>
-              <span className="brand-sub code">PAYROLL INFRASTRUCTURE</span>
-            </span>
-          </button>
+        <button
+          type="button"
+          className="brand brand-toggle"
+          aria-expanded={!desktopCollapsed}
+          aria-controls="sidebar"
+          aria-label={desktopCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          title={desktopCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          onClick={toggleDesktopSidebar}
+        >
+          <BrandMark />
+          <span className="brand-copy">
+            <span className="brand-word">PayBoundary</span>
+            <span className="brand-sub">Payroll Governance</span>
+          </span>
+        </button>
 
-          <div className="org-rail-header">
+        <div className="side-group">
+          <p className="side-label" id="ws-label">
+            Employer
+          </p>
+          <div className="employer-switcher">
             <button
               type="button"
-              className="org-switch-btn"
+              className="employer-trigger"
               aria-expanded={switcherOpen}
-              title={`${activeTenant.shortName} — click to switch employer`}
+              aria-labelledby="ws-label"
+              title={`${activeTenant.shortName} — ${activeTenant.sector}`}
               onClick={() => {
-                if (desktopCollapsed) cycleEmployer();
-                else setSwitcherOpen((o) => !o);
+                if (desktopCollapsed) {
+                  cycleEmployer();
+                } else {
+                  setSwitcherOpen((o) => !o);
+                }
               }}
             >
-              <span className="org-switch-copy">
-                <span className="org-name">{activeTenant.shortName}</span>
-                <span className="org-meta">
-                  <span className="tag">EMPLOYER</span>
-                  <span className="code hint">{tenantId === "tenant_logistics_za" ? "za-logistics" : "za-retail"}</span>
-                </span>
-              </span>
-              <span className="org-initials-mini code" aria-hidden="true">
+              <span
+                className="avatar"
+                style={{ background: activeTenant.color }}
+                aria-hidden="true"
+              >
                 {activeTenant.initials}
               </span>
+              <span className="workspace-text">
+                <span className="workspace-name">{activeTenant.shortName}</span>
+                <span className="workspace-sub">{activeTenant.sector}</span>
+              </span>
               <ChevronDown
-                size={13}
+                size={14}
                 className={`switcher-caret ${switcherOpen ? "open" : ""}`}
                 aria-hidden="true"
               />
             </button>
 
             {switcherOpen && (
-              <div className="org-menu" role="group" aria-label="Select employer">
+              <div className="employer-menu" role="group" aria-label="Select employer">
                 {(Object.keys(TENANTS) as TenantId[]).map((id) => {
                   const t = TENANTS[id];
                   const active = tenantId === id;
@@ -305,115 +256,88 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
                     <button
                       key={id}
                       type="button"
-                      className="org-option"
+                      className="employer-option"
                       aria-pressed={active}
                       onClick={() => {
                         setTenantId(id);
                         setSwitcherOpen(false);
                       }}
                     >
-                      <span className="avatar-chip">{t.initials}</span>
-                      <span className="org-option-copy">
-                        <span className="org-option-name">{t.shortName}</span>
-                        <span className="hint">{t.sector}</span>
+                      <span
+                        className="avatar avatar-sm"
+                        style={{ background: t.color }}
+                        aria-hidden="true"
+                      >
+                        {t.initials}
                       </span>
-                      {active && <Check size={13} aria-hidden="true" />}
+                      <span className="workspace-text">
+                        <span className="workspace-name">{t.shortName}</span>
+                        <span className="workspace-sub">{t.sector}</span>
+                      </span>
+                      {active && (
+                        <Check
+                          size={14}
+                          className="workspace-check"
+                          aria-hidden="true"
+                        />
+                      )}
                     </button>
                   );
                 })}
               </div>
             )}
           </div>
+        </div>
 
-          <div className="sidebar-group-label">Operations</div>
-          <nav aria-label="Operations">
-            <ul className="sidebar-nav">
-              {opsNav.map((item) => {
-                const active =
-                  item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
-                const Icon = item.icon;
-                const count = item.href === "/approvals" ? pendingCount : null;
-                return (
-                  <li key={item.href}>
-                    <Link
-                      href={item.href}
-                      className="sidebar-nav-btn"
-                      aria-current={active ? "page" : undefined}
-                      title={item.short}
-                      onClick={() => setMenuOpen(false)}
-                    >
-                      <span className="nav-item-lead">
-                        <Icon size={15} strokeWidth={1.85} aria-hidden="true" />
-                        <span className="nav-label">{item.short}</span>
-                      </span>
-                      {count !== null && (
-                        <span className="nav-count code tabular" aria-label={`${count} pending`}>
-                          {count}
-                        </span>
-                      )}
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          </nav>
-
-          <div className="sidebar-group-label">Governance &amp; Ledger</div>
-          <nav aria-label="Governance and ledger">
-            <ul className="sidebar-nav">
-              {govNav.map((item) => {
-                const active = pathname.startsWith(item.href);
-                const Icon = item.icon;
-                return (
-                  <li key={item.href}>
-                    <Link
-                      href={item.href}
-                      className="sidebar-nav-btn"
-                      aria-current={active ? "page" : undefined}
-                      title={item.short}
-                      onClick={() => setMenuOpen(false)}
-                    >
-                      <span className="nav-item-lead">
-                        <Icon size={15} strokeWidth={1.85} aria-hidden="true" />
-                        <span className="nav-label">{item.short}</span>
-                      </span>
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
+        <div className="side-group">
+          <p className="side-label">Workbench</p>
+          <nav className="nav" aria-label="Primary">
+            {ROUTE_META.map((item) => {
+              const active =
+                item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+              const Icon = item.icon;
+              const count = item.href === "/approvals" ? pendingCount : 0;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className="nav-link"
+                  aria-current={active ? "page" : undefined}
+                  title={`${item.short} (${item.key})`}
+                  onClick={() => setMenuOpen(false)}
+                >
+                  <Icon size={16} strokeWidth={1.85} aria-hidden="true" />
+                  <span className="nav-label">{item.short}</span>
+                  {count > 0 ? (
+                    <span className="nav-count" aria-label={`${count} awaiting approval`}>
+                      {count}
+                    </span>
+                  ) : (
+                    <kbd className="nav-kbd" aria-hidden="true">
+                      {item.key}
+                    </kbd>
+                  )}
+                </Link>
+              );
+            })}
           </nav>
         </div>
 
-        <div className="sidebar-footer">
-          <div className="ledger-seal-box">
-            <div className="row" style={{ justifyContent: "space-between", gap: 6 }}>
-              <span className={`tag ${apiOnline === false ? "tag-oxblood" : "tag-jade"}`}>
-                <span className="tag-dot" aria-hidden="true" />
-                {apiOnline === false ? "API OFFLINE" : "BOUNDARY VERIFIED"}
-              </span>
-              <span className="code hint" style={{ fontSize: "0.68rem" }}>
-                7/7
-              </span>
-            </div>
-            <span className="code hint" style={{ fontSize: "0.68rem", marginTop: 2 }}>
-              SARS 2026/27 · {llmLabel}
-            </span>
-          </div>
-
-          <div className="rail-signatory">
-            <div className="rail-signatory-name">{activeTenant.manager}</div>
-            <div className="rail-signatory-sub">{managerEmail}</div>
-          </div>
-
+        <div className="side-foot">
           <button
             type="button"
-            className="btn btn-sm rail-runtime-btn"
+            className="rail-status-btn"
             onClick={() => setEnvOpen(true)}
-            title="Runtime & demo controls"
+            title={`System ${statusText} — click for environment & demo controls`}
           >
-            <SlidersHorizontal size={13} aria-hidden="true" />
-            <span className="nav-label">Runtime &amp; Reset</span>
+            <span className={`dot ${statusTone}`} aria-hidden="true" />
+            <span className="rail-status-copy">
+              <span className="rail-status-title">{statusText}</span>
+              <span className="rail-status-sub">
+                {apiOnline === true ? llmLabel : "Check runtime"}
+              </span>
+            </span>
+            <SlidersHorizontal size={13} className="rail-status-icon" aria-hidden="true" />
           </button>
         </div>
       </aside>
@@ -427,9 +351,9 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
         />
       )}
 
-      <div className="workspace-content">
-        <header className="workspace-topbar">
-          <div className="topbar-heading">
+      <div className="workspace-frame">
+        <header className="topbar">
+          <div className="topbar-left">
             <button
               type="button"
               className="top-icon-btn mobile-menu-btn"
@@ -438,26 +362,24 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
               aria-label={menuOpen ? "Close navigation" : "Open navigation"}
               onClick={() => setMenuOpen((o) => !o)}
             >
-              {menuOpen ? <X size={15} aria-hidden="true" /> : <Menu size={15} aria-hidden="true" />}
+              {menuOpen ? <X size={16} aria-hidden="true" /> : <Menu size={16} aria-hidden="true" />}
             </button>
-            <div className="topbar-title-block">
-              <h1 className="topbar-title">{activeRoute.title}</h1>
-              <p className="topbar-sub">{activeRoute.subtitle}</p>
+
+            <div className="top-crumb">
+              <span
+                className="top-tenant-dot"
+                style={{ background: activeTenant.color }}
+                aria-hidden="true"
+              />
+              <span className="top-crumb-tenant">{activeTenant.shortName}</span>
+              <ChevronRight size={13} className="top-crumb-sep" aria-hidden="true" />
+              <span className="top-crumb-view">{activeRoute.short}</span>
             </div>
+
+            <span className="top-pill hide-sm">SARS 2026/27 · BCEA R269.6k</span>
           </div>
 
-          <div className="topbar-controls">
-            <button
-              type="button"
-              className={`tag tag-live ${apiOnline === false ? "tag-oxblood" : "tag-jade"}`}
-              onClick={() => setEnvOpen(true)}
-              title="Inspect runtime health and statutory tables"
-              style={{ cursor: "pointer" }}
-            >
-              <span className="tag-dot" aria-hidden="true" />
-              {apiOnline === true ? "LIVE" : apiOnline === false ? "OFFLINE" : "SYNC"}
-            </button>
-
+          <div className="topbar-right">
             <button
               type="button"
               className="cmd-trigger"
@@ -465,28 +387,34 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
               aria-label="Open command palette"
             >
               <Search size={13} aria-hidden="true" />
-              <span className="cmd-trigger-text">Command…</span>
-              <span className="kbd">⌘K</span>
+              <span className="cmd-trigger-text">Quick action or scenario…</span>
+              <kbd className="kbd">⌘K</kbd>
             </button>
-
-            <ThemeToggle />
 
             <button
               type="button"
-              className="btn btn-primary hide-sm"
-              disabled={creatingCheckpoint || apiOnline === false}
-              onClick={() => void handleQuickCheckpoint()}
+              className="runtime-chip hide-md"
+              onClick={() => setEnvOpen(true)}
+              title="Inspect runtime & environment controls"
             >
-              <Plus size={14} aria-hidden="true" />
-              {creatingCheckpoint ? "Creating…" : "New Checkpoint"}
+              <span className={`dot ${statusTone}`} aria-hidden="true" />
+              <span>{apiOnline === true ? llmLabel : statusText}</span>
+              {apiOnline === true && telegramOn && (
+                <span className="runtime-tg" title="Telegram channel configured">
+                  <Send size={10} aria-hidden="true" />
+                  TG
+                </span>
+              )}
             </button>
+
+            <ThemeToggle />
           </div>
         </header>
 
-        <main className="workspace-main">{children}</main>
+        <main className="main">{children}</main>
       </div>
 
-      <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} onNotify={showToast} />
+      <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
 
       <dialog
         ref={envDialogRef}
@@ -503,10 +431,12 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
         <div className="modal-body">
           <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
             <div>
-              <div className="eyebrow">System Telemetry</div>
-              <h1 id={envTitleId} className="modal-title" style={{ marginTop: 4 }}>
-                Runtime &amp; Statutory Tables
+              <h1 id={envTitleId} className="modal-title">
+                Runtime &amp; Environment
               </h1>
+              <p className="modal-desc" style={{ marginTop: 4 }}>
+                Live telemetry from the PayBoundary API and statutory tables.
+              </p>
             </div>
             <button
               type="button"
@@ -521,11 +451,9 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           <dl className="ledger">
             <dt>API status</dt>
             <dd>
-              <span
-                className={`status-inline ${apiOnline === true ? "status-jade" : apiOnline === false ? "status-oxblood" : "status-amber"}`}
-              >
-                <span className="status-dot" aria-hidden="true" />
-                {apiOnline === true ? "Operational" : apiOnline === false ? "Unreachable" : "Connecting"}
+              <span className="row" style={{ justifyContent: "flex-end", gap: 7 }}>
+                <span className={`dot ${statusTone}`} aria-hidden="true" />
+                {statusText}
               </span>
             </dd>
             <dt>Extraction engine</dt>
@@ -540,16 +468,26 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
             <dt>Telegram webhook</dt>
             <dd>{telegramOn ? "Configured" : "Standby"}</dd>
             <dt>Statutory tables</dt>
-            <dd className="code">SARS 2026/27 · BCEA R269,600.90 p.a.</dd>
+            <dd>SARS 2026/27 · BCEA R269,600.90 p.a.</dd>
             <dt className="total">Active employer</dt>
             <dd className="total">{activeTenant.name}</dd>
           </dl>
+
+          {resetMsg && (
+            <div className="notice info" role="status" aria-live="polite">
+              <div>{resetMsg}</div>
+            </div>
+          )}
         </div>
         <div className="modal-actions">
           {apiOnline === false && (
-            <button type="button" className="btn" onClick={() => void refreshStatus()}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void refreshStatus()}
+            >
               <RotateCcw size={13} aria-hidden="true" />
-              Reconnect
+              Reconnect API
             </button>
           )}
           <button
@@ -561,27 +499,15 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
             <RotateCcw size={13} aria-hidden="true" />
             {resetBusy ? "Restoring…" : "Restore demo payslips"}
           </button>
-          <button type="button" className="btn btn-primary" onClick={() => setEnvOpen(false)}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setEnvOpen(false)}
+          >
             Done
           </button>
         </div>
       </dialog>
-
-      {toast && (
-        <div className="toast-region" role="status" aria-live="polite">
-          <div className={`toast toast-${toast.tone}`}>
-            <span>{toast.msg}</span>
-            <button
-              type="button"
-              className="btn-ghost"
-              aria-label="Dismiss notification"
-              onClick={() => setToast(null)}
-            >
-              <X size={13} aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -79,16 +79,18 @@ export function ConfirmDialog({
           </div>
           {children}
           {error && (
-            <div className="alert alert-danger" style={{ marginBlockEnd: 0 }} role="alert">
+            <div className="notice crit" role="alert">
               <div>{error}</div>
             </div>
           )}
           <div className="field">
-            <label htmlFor={reasonId}>{reasonLabel}</label>
+            <label className="label" htmlFor={reasonId}>
+              {reasonLabel}
+            </label>
             <textarea
               id={reasonId}
-              className="input"
-              style={{ minHeight: 84, resize: "vertical" }}
+              className="textarea"
+              style={{ minHeight: 84 }}
               value={reasonValue}
               onChange={(e) => onReasonChange(e.target.value)}
               required={reasonRequired}

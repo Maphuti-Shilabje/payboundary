@@ -3,33 +3,6 @@
 import { ChevronRight, Lock } from "lucide-react";
 import { formatZar, statusMeta, type Tone } from "@/lib/format";
 
-function toneToClass(tone: Tone): string {
-  switch (tone) {
-    case "pos":
-    case "brand":
-      return "jade";
-    case "warn":
-      return "amber";
-    case "crit":
-      return "oxblood";
-    default:
-      return "neutral";
-  }
-}
-
-/** Quiet inline dot + text indicator for dense tables and timelines. */
-export function StatusInline({ status }: { status: string | null | undefined }) {
-  const meta = statusMeta(status);
-  const cls = toneToClass(meta.tone);
-  return (
-    <span className={`status-inline ${cls === "neutral" ? "" : `status-${cls}`}`}>
-      <span className="status-dot" aria-hidden="true" />
-      {meta.label}
-    </span>
-  );
-}
-
-/** Precision hairline technical tag reserved for focal header states. */
 export function StatusBadge({ status }: { status: string | null | undefined }) {
   const meta = statusMeta(status);
   return <Badge tone={meta.tone}>{meta.label}</Badge>;
@@ -46,15 +19,14 @@ export function Badge({
   icon?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  const cls = toneToClass(tone);
   return (
-    <span className={`tag ${cls === "neutral" ? "" : `tag-${cls}`}`}>
+    <span className={`badge ${tone === "neutral" ? "" : tone}`}>
       {icon ? (
         <span className="badge-icon" aria-hidden="true">
           {icon}
         </span>
       ) : (
-        dot && <span className="tag-dot" aria-hidden="true" />
+        dot && <span className="dot" aria-hidden="true" />
       )}
       {children}
     </span>

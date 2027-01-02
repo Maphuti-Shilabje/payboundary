@@ -11,9 +11,11 @@ import {
   Inbox,
   KeyRound,
   Lock,
-  Plus,
   RefreshCw,
+  Scale,
   ShieldCheck,
+  Sparkles,
+  UserCheck,
   X,
 } from "lucide-react";
 import {
@@ -37,7 +39,7 @@ import type { HITLApproval, StaleConflictResponse, TenantId } from "@/lib/types"
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CopyButton } from "./CopyButton";
 import { useTenant } from "./TenantProvider";
-import { EmptyState, Money, RedactedText, StatusBadge, StatusInline } from "./ui";
+import { EmptyState, Money, PageHeader, RedactedText, StatusBadge } from "./ui";
 
 const FILTERS: Array<{ value: string; label: string }> = [
   { value: "PENDING", label: "Pending" },
@@ -368,179 +370,194 @@ export function ApprovalsWorkbench() {
 
   return (
     <div className="page">
-      {/* Single-Row Governance Hero Bar */}
-      <section className="panel audit-hero-bar" aria-label="Approval gate posture">
-        <div className="row" style={{ gap: 12 }}>
-          <span className="hero-shield" aria-hidden="true">
-            <KeyRound size={16} />
-          </span>
-          <div>
-            <h2 className="panel-title">Ed25519 Cryptographic Approval Gate</h2>
-            <p className="panel-sub">
-              Adjustments exceeding R2,500 pause in Postgres and bind sign-off to employee, exact ZAR delta, and record version.
-            </p>
+      <PageHeader
+        crumbs={[]}
+        title="Manager Approval Queue"
+        description="Adjustments exceeding R2,500 pause durably in PostgreSQL until signed with a single-use Ed25519 token bound to employee, amount, and record version."
+        actions={
+          <>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={seeding || apiOnline === false}
+              onClick={() => void handleGenerateCheckpoint()}
+            >
+              <Sparkles size={13} aria-hidden="true" />
+              {seeding ? "Creating…" : "New BCEA checkpoint"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void reload()}
+              disabled={loading}
+            >
+              <RefreshCw size={13} aria-hidden="true" />
+              Refresh
+            </button>
+          </>
+        }
+      />
+
+      <section className="summary-grid" aria-label="Queue summary">
+        <div className="summary-card">
+          <div className="summary-head">
+            <span className="summary-label">Awaiting sign-off</span>
+            <Inbox size={14} className="summary-icon" aria-hidden="true" />
+          </div>
+          <div className="summary-value num">{pendingCount}</div>
+          <div className="summary-sub">
+            {pendingCount > 0 ? "Action required" : "Queue clear"} · {tenantInfo.shortName}
           </div>
         </div>
-        <div className="row" style={{ gap: 8, flexWrap: "wrap", flexShrink: 0 }}>
-          <span className="tag tag-jade">
-            <span className="tag-dot" aria-hidden="true" />
-            {tenantInfo.manager}
-          </span>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => void reload()}
-            disabled={loading}
-          >
-            <RefreshCw size={13} aria-hidden="true" />
-            Refresh
-          </button>
-        </div>
-      </section>
 
-      {/* Unified 3-Cell Summary Strip */}
-      <section className="summary-strip-3" aria-label="Queue summary">
-        <div className="summary-strip-cell">
-          <span className="eyebrow">01 · Awaiting Sign-Off</span>
-          <p className="ledger-metric tabular">{pendingCount}</p>
-          <span className="hint">
-            {pendingCount > 0 ? "Action required" : "Queue clear"} · {tenantInfo.shortName}
-          </span>
-        </div>
-
-        <div className="summary-strip-cell">
-          <span className="eyebrow">02 · Pending Exposure</span>
-          <p className="ledger-metric tabular">
+        <div className="summary-card">
+          <div className="summary-head">
+            <span className="summary-label">Pending exposure</span>
+            <Scale size={14} className="summary-icon" aria-hidden="true" />
+          </div>
+          <div className="summary-value">
             <Money value={pendingExposure} />
-          </p>
-          <span className="hint">Total pending net adjustment</span>
+          </div>
+          <div className="summary-sub">
+            {filter === "PENDING" ? "Visible pending ZAR" : "Active pending total"}
+          </div>
         </div>
 
-        <div className="summary-strip-cell">
-          <span className="eyebrow">03 · Signing Policy</span>
-          <p className="ledger-metric ledger-metric-sm" style={{ color: "var(--jade)" }}>
-            Ed25519 · 5m TTL
-          </p>
-          <span className="hint">Single-use nonce · Optimistic ETag lock</span>
+        <div className="summary-card">
+          <div className="summary-head">
+            <span className="summary-label">Signing policy</span>
+            <KeyRound size={14} className="summary-icon" aria-hidden="true" />
+          </div>
+          <div className="summary-value summary-value-sm">Ed25519 · 5m TTL</div>
+          <div className="summary-sub">Triggered above R2,500 · Single-use nonce</div>
+        </div>
+
+        <div className="summary-card">
+          <div className="summary-head">
+            <span className="summary-label">Active signatory</span>
+            <UserCheck size={14} className="summary-icon" aria-hidden="true" />
+          </div>
+          <div className="summary-value summary-value-sm">{tenantInfo.manager}</div>
+          <div className="summary-sub">Tenant-scoped Bearer token</div>
         </div>
       </section>
 
-      {/* Filter Toolbar */}
-      <div className="filter-toolbar">
+      <div className="toolbar-row">
         <div className="segmented" role="group" aria-label="Filter approvals by status">
           {FILTERS.map((f) => (
             <button
               key={f.value}
               type="button"
-              className="segmented-btn"
               aria-pressed={filter === f.value}
               onClick={() => handleFilterChange(f.value)}
             >
               {f.label}
               {f.value === "PENDING" && pendingCount > 0 && (
-                <span className="seg-count code">{pendingCount}</span>
+                <span className="seg-badge">{pendingCount}</span>
               )}
             </button>
           ))}
         </div>
-        <span className="hint code tabular">
-          {approvals.length} {approvals.length === 1 ? "checkpoint" : "checkpoints"} ·{" "}
+        <span className="hint num">
+          {approvals.length} {approvals.length === 1 ? "checkpoint" : "checkpoints"} in{" "}
           {tenantInfo.shortName}
         </span>
       </div>
 
       {error && (
-        <div className="alert alert-danger" role="alert">
-          <AlertTriangle size={16} aria-hidden="true" />
-          <div style={{ flex: 1 }}>{error}</div>
+        <div className="notice crit" role="alert">
+          <AlertTriangle size={17} aria-hidden="true" />
+          <div>{error}</div>
           <button
             type="button"
-            className="icon-btn"
+            className="icon-btn notice-dismiss"
             aria-label="Dismiss"
             onClick={() => setError(null)}
           >
-            <X size={14} />
+            <X size={15} />
           </button>
         </div>
       )}
 
       {notice && (
-        <div
-          className={`alert ${notice.tone === "pos" ? "alert-success" : ""}`}
-          role="status"
-          aria-live="polite"
-        >
-          <CheckCircle2 size={16} aria-hidden="true" />
+        <div className={`notice ${notice.tone}`} role="status" aria-live="polite">
+          <CheckCircle2 size={17} aria-hidden="true" />
           <div style={{ flex: 1 }}>
-            <strong>{notice.title}</strong> — {notice.body}
+            <div className="notice-title">{notice.title}</div>
+            <div>{notice.body}</div>
             {notice.action && (
-              <div style={{ marginTop: 8 }}>
-                <button type="button" className="btn btn-sm" onClick={notice.action.onClick}>
-                  {notice.action.label}
-                  <ArrowRight size={12} aria-hidden="true" />
-                </button>
-              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ marginTop: 10 }}
+                onClick={notice.action.onClick}
+              >
+                {notice.action.label}
+                <ArrowRight size={13} aria-hidden="true" />
+              </button>
             )}
           </div>
           <button
             type="button"
-            className="icon-btn"
+            className="icon-btn notice-dismiss"
             aria-label="Dismiss"
             onClick={() => setNotice(null)}
           >
-            <X size={14} />
+            <X size={15} />
           </button>
         </div>
       )}
 
       {staleConflict && (
-        <div className="alert" role="alert" style={{ borderColor: "var(--amber)", background: "var(--amber-soft)" }}>
-          <GitCompareArrows size={16} style={{ color: "var(--amber)" }} aria-hidden="true" />
-          <div style={{ flex: 1 }}>
-            <strong>Payroll record changed during review (HTTP 409).</strong>{" "}
+        <div className="notice warn" role="alert">
+          <GitCompareArrows size={17} aria-hidden="true" />
+          <div>
+            <div className="notice-title">Payroll record changed during review (HTTP 409)</div>
             {staleConflict.message} Superseded{" "}
             <span className="code">{shortId(staleConflict.superseded_checkpoint_id)}</span> and
-            created <span className="code">{shortId(staleConflict.checkpoint_id)}</span> at{" "}
+            created checkpoint{" "}
+            <span className="code">{shortId(staleConflict.checkpoint_id)}</span> at{" "}
             <strong>v{staleConflict.erp_record_version}</strong> (
-            {formatZar(staleConflict.adjustment_delta, true)}). Fresh sign-off required.
+            {formatZar(staleConflict.adjustment_delta, true)}). Fresh sign-off is required.
           </div>
           <button
             type="button"
-            className="icon-btn"
+            className="icon-btn notice-dismiss"
             aria-label="Dismiss"
             onClick={() => setStaleConflict(null)}
           >
-            <X size={14} />
+            <X size={15} />
           </button>
         </div>
       )}
 
       {crossTenantProof && (
-        <div className="alert alert-success" role="status" aria-live="polite">
-          <ShieldCheck size={16} aria-hidden="true" />
-          <div style={{ flex: 1 }}>
-            <strong>Employer isolation verified (HTTP 403).</strong> Token scoped to{" "}
+        <div className="notice pos" role="status" aria-live="polite">
+          <ShieldCheck size={17} aria-hidden="true" />
+          <div>
+            <div className="notice-title">Employer isolation verified (HTTP 403)</div>
+            A manager token scoped to{" "}
             <strong>{tenantName(crossTenantProof.attemptedTenant)}</strong> was denied: &ldquo;
             {crossTenantProof.detail}&rdquo;. Zero payroll writes occurred.
           </div>
           <button
             type="button"
-            className="icon-btn"
+            className="icon-btn notice-dismiss"
             aria-label="Dismiss"
             onClick={() => setCrossTenantProof(null)}
           >
-            <X size={14} />
+            <X size={15} />
           </button>
         </div>
       )}
 
       <div className="inbox">
-        <section className="panel panel-flush" aria-labelledby="queue-title">
+        <section className="panel" aria-labelledby="queue-title">
           <div className="panel-head">
             <h2 id="queue-title" className="panel-title">
               Checkpoints
             </h2>
-            <span className="eyebrow">{FILTERS.find((f) => f.value === filter)?.label}</span>
+            <span className="hint">{FILTERS.find((f) => f.value === filter)?.label}</span>
           </div>
           {loading ? (
             <div className="skeleton-stack">
@@ -550,7 +567,7 @@ export function ApprovalsWorkbench() {
             </div>
           ) : approvals.length === 0 ? (
             <EmptyState
-              icon={<Inbox size={19} />}
+              icon={<Inbox size={20} />}
               title={`No ${FILTERS.find((f) => f.value === filter)?.label.toLowerCase()} checkpoints`}
               action={
                 <div className="row" style={{ gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
@@ -560,8 +577,8 @@ export function ApprovalsWorkbench() {
                     disabled={seeding || apiOnline === false}
                     onClick={() => void handleGenerateCheckpoint()}
                   >
-                    <Plus size={13} aria-hidden="true" />
-                    {seeding ? "Creating…" : "Create BCEA checkpoint"}
+                    <Sparkles size={13} aria-hidden="true" />
+                    {seeding ? "Creating…" : "Generate BCEA checkpoint"}
                   </button>
                   {filter !== "ALL" && (
                     <button
@@ -575,7 +592,7 @@ export function ApprovalsWorkbench() {
                 </div>
               }
             >
-              Trigger a live BCEA threshold dispute here or switch to All to inspect decided checkpoints.
+              Launch a live BCEA threshold dispute right here or browse previously signed checkpoints.
             </EmptyState>
           ) : (
             <ul className="queue">
@@ -598,11 +615,9 @@ export function ApprovalsWorkbench() {
                       {item.redacted_text || `Checkpoint ${shortId(item.checkpoint_id)}`}
                     </span>
                     <span className="queue-meta">
-                      <StatusInline status={item.status} />
+                      <StatusBadge status={item.status} />
                       <span className="code">v{item.erp_record_version}</span>
-                      <span style={{ marginLeft: "auto" }} className="code">
-                        {formatDateTime(item.created_at)}
-                      </span>
+                      <span style={{ marginLeft: "auto" }}>{formatDateTime(item.created_at)}</span>
                     </span>
                   </button>
                 </li>
@@ -611,10 +626,10 @@ export function ApprovalsWorkbench() {
           )}
         </section>
 
-        <section className="panel panel-flush" aria-labelledby="stmt-title">
+        <section className="panel" aria-labelledby="stmt-title">
           {!selected ? (
             <EmptyState
-              icon={<KeyRound size={19} />}
+              icon={<KeyRound size={20} />}
               title="No checkpoint selected"
               action={
                 filter === "PENDING" && approvals.length === 0 ? (
@@ -624,69 +639,48 @@ export function ApprovalsWorkbench() {
                     disabled={seeding || apiOnline === false}
                     onClick={() => void handleGenerateCheckpoint()}
                   >
-                    <Plus size={13} aria-hidden="true" />
-                    {seeding ? "Creating…" : "Create BCEA checkpoint"}
+                    <Sparkles size={13} aria-hidden="true" />
+                    {seeding ? "Creating…" : "Create live BCEA checkpoint"}
                   </button>
                 ) : undefined
               }
             >
-              Choose a checkpoint on the left to inspect its sealed statutory voucher and Ed25519 sign-off controls.
+              Select a checkpoint on the left to review its audited SARS 2026/27 &amp; BCEA payroll statement and cryptographic sign-off controls.
             </EmptyState>
           ) : (
             <>
-              {/* Swiss-Grade Sealed Payroll Adjustment Voucher */}
-              <div className="panel-body" style={{ borderBottom: "1px solid var(--border-subtle)" }}>
-                <div className="specimen">
-                  <div className="specimen-head">
-                    <div>
-                      <div className="specimen-brand">
-                        {tenantName(selected.tenant_id).toUpperCase()}
-                      </div>
-                      <div className="specimen-sub code">
-                        STATUTORY ADJUSTMENT VOUCHER · ED25519 BOUND
-                      </div>
-                    </div>
-                    <span className="specimen-seal code">
-                      <Lock size={10} aria-hidden="true" />
-                      ZERO RAW PII
+              <div className="statement-head">
+                <div>
+                  <div className="statement-kicker">
+                    <StatusBadge status={selected.status} />
+                    <span className="tag">Record v{selected.erp_record_version}</span>
+                    <CopyButton
+                      value={selected.checkpoint_id}
+                      displayText={`ref ${shortId(selected.checkpoint_id)}`}
+                      label="Copy checkpoint ID"
+                    />
+                  </div>
+                  <h2 id="stmt-title" className="statement-name">
+                    {selected.employee_id}
+                  </h2>
+                  <div className="statement-meta">
+                    <span>
+                      Employer <strong>{tenantName(selected.tenant_id)}</strong>
                     </span>
+                    <span>
+                      Submitted <strong>{formatDateTime(selected.created_at)}</strong>
+                    </span>
+                    {selected.expires_at && (
+                      <span>
+                        Expires <strong>{formatDateTime(selected.expires_at)}</strong>
+                      </span>
+                    )}
                   </div>
-
-                  <div className="specimen-grid-row">
-                    <div className="specimen-cell">
-                      <div className="specimen-micro code">EMPLOYEE ID</div>
-                      <h2 id="stmt-title" className="specimen-id code">
-                        {selected.employee_id}
-                      </h2>
-                      <div className="specimen-meta-line code">
-                        Submitted {formatDateTime(selected.created_at)}
-                        {selected.expires_at ? ` · Expires ${formatDateTime(selected.expires_at)}` : ""}
-                      </div>
-                    </div>
-                    <div className="specimen-cell" style={{ textAlign: "right" }}>
-                      <div className="specimen-micro code">NET ADJUSTMENT OWED</div>
-                      <div className="specimen-amount code">
-                        <Money value={selected.adjustment_delta} signed />
-                      </div>
-                      <div className="specimen-meta-line code">
-                        REC v{selected.erp_record_version} · {diff.tax_year || "2026_2027"}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="specimen-foot">
-                    <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                      <StatusBadge status={selected.status} />
-                      <CopyButton
-                        value={selected.checkpoint_id}
-                        displayText={`ref ${shortId(selected.checkpoint_id)}`}
-                        label="Copy checkpoint ID"
-                      />
-                    </div>
-                    <Link href={`/traces?run_id=${selected.run_id}`} className="link-inline">
-                      Inspect audit trace
-                      <ArrowRight size={12} aria-hidden="true" />
-                    </Link>
+                </div>
+                <div className="hero-amount hero-amount-box">
+                  <div className="caption">Net adjustment owed</div>
+                  <div className="value">
+                    <Money value={selected.adjustment_delta} signed />
                   </div>
                 </div>
               </div>
@@ -696,19 +690,19 @@ export function ApprovalsWorkbench() {
                   <>
                     <button
                       type="button"
-                      className="btn btn-primary"
+                      className="btn btn-primary btn-lg"
                       disabled={busy}
                       onClick={() => {
                         setDialogError(null);
                         setApproveOpen(true);
                       }}
                     >
-                      <KeyRound size={14} aria-hidden="true" />
-                      Sign &amp; Approve (Ed25519)
+                      <KeyRound size={15} aria-hidden="true" />
+                      Sign &amp; approve (Ed25519)
                     </button>
                     <button
                       type="button"
-                      className="btn btn-danger-ghost"
+                      className="btn btn-danger btn-lg"
                       disabled={busy}
                       onClick={() => {
                         setDialogError(null);
@@ -720,20 +714,25 @@ export function ApprovalsWorkbench() {
                   </>
                 ) : (
                   <div className="finalized-seal">
-                    <Lock size={13} aria-hidden="true" />
-                    <StatusInline status={selected.status} />
-                    <span className="hint">
+                    <Lock size={14} aria-hidden="true" />
+                    <StatusBadge status={selected.status} />
+                    <span className="finalized-text">
                       {selected.decision_by
-                        ? `by ${selected.decision_by}${selected.decided_at ? ` · ${formatDateTime(selected.decided_at)}` : ""}${selected.decision_reason ? ` — “${selected.decision_reason}”` : ""}`
-                        : "Immutable audit record."}
+                        ? `Finalized by ${selected.decision_by}${selected.decided_at ? ` · ${formatDateTime(selected.decided_at)}` : ""}${selected.decision_reason ? ` — “${selected.decision_reason}”` : ""}`
+                        : "Finalized — immutable audit record."}
                     </span>
                   </div>
                 )}
+                <span className="spacer" />
+                <Link href={`/traces?run_id=${selected.run_id}`} className="btn btn-sm btn-ghost">
+                  Audit trace
+                  <ArrowRight size={13} aria-hidden="true" />
+                </Link>
               </div>
 
               <div className="statement-section">
                 <h3 id="stmt-table-title" className="block-title">
-                  Statutory Payroll Statement
+                  Statutory payroll statement
                 </h3>
                 <div
                   className="table-wrap"
@@ -744,7 +743,7 @@ export function ApprovalsWorkbench() {
                   <table className="table">
                     <caption>
                       Tax year {diff.tax_year || "2026_2027"} · BCEA s6(3) eligible:{" "}
-                      {diff.bcea_eligible ? "Yes" : "No"} · Pure-Python Decimal
+                      {diff.bcea_eligible ? "Yes" : "No"} · Calculated in pure-Python Decimal
                     </caption>
                     <thead>
                       <tr>
@@ -779,7 +778,7 @@ export function ApprovalsWorkbench() {
                   </table>
                 </div>
                 {diff.rule_ids && diff.rule_ids.length > 0 && (
-                  <div className="row" style={{ flexWrap: "wrap", gap: 6, marginTop: 12 }}>
+                  <div className="row" style={{ flexWrap: "wrap", gap: 6, marginTop: 14 }}>
                     {diff.rule_ids.map((r) => (
                       <span key={r} className="tag">
                         {ruleLabel(r)}
@@ -792,7 +791,7 @@ export function ApprovalsWorkbench() {
               {selected.redacted_text && (
                 <div className="statement-section">
                   <h3 className="block-title">
-                    Employee Submission ({selected.channel || "simulator"})
+                    Employee submission ({selected.channel || "simulator"})
                   </h3>
                   <div className="snapshot">
                     <RedactedText text={selected.redacted_text} />
@@ -801,7 +800,7 @@ export function ApprovalsWorkbench() {
               )}
 
               <div className="statement-section">
-                <h3 className="block-title">Legal Basis</h3>
+                <h3 className="block-title">Legal basis</h3>
                 {selected.citations.length === 0 ? (
                   <p className="hint">No statutory citations attached to this checkpoint.</p>
                 ) : (
@@ -811,7 +810,7 @@ export function ApprovalsWorkbench() {
                         <li key={cit.chunk_id}>
                           <div className="legal-ref">
                             <strong>{cit.section_ref}</strong>
-                            <span className="code">Effective {cit.effective_from}</span>
+                            <span>Effective {cit.effective_from}</span>
                           </div>
                           <p className="legal-text">{cit.excerpt}</p>
                         </li>
@@ -828,7 +827,7 @@ export function ApprovalsWorkbench() {
                             <li key={cit.chunk_id}>
                               <div className="legal-ref">
                                 <strong>{cit.section_ref}</strong>
-                                <span className="code">Effective {cit.effective_from}</span>
+                                <span>Effective {cit.effective_from}</span>
                               </div>
                               <p className="legal-text">{cit.excerpt}</p>
                             </li>
@@ -841,20 +840,20 @@ export function ApprovalsWorkbench() {
               </div>
 
               <div className="statement-section">
-                <h3 className="block-title">Governance Verification</h3>
+                <h3 className="block-title">Live governance verification</h3>
                 <div className="assurance">
                   <div className="proof-card">
                     <div className="proof-card-head">
-                      <span className="kpi-icon-chip" aria-hidden="true">
-                        <GitCompareArrows size={13} />
+                      <span className="proof-icon warn" aria-hidden="true">
+                        <GitCompareArrows size={14} />
                       </span>
                       <div>
-                        <h4>Optimistic-Lock Guard</h4>
+                        <h4>Optimistic-lock guard</h4>
                         <span className="code hint">HTTP 409 Conflict</span>
                       </div>
                     </div>
                     <p>
-                      Bump the payslip version in Postgres, then approve to verify stale-write rejection and fresh recomputation.
+                      Increment the underlying payslip version in PostgreSQL, then approve to verify stale-write rejection and automatic recomputation.
                     </p>
                     <button
                       type="button"
@@ -862,22 +861,23 @@ export function ApprovalsWorkbench() {
                       disabled={busy || selected.status !== "PENDING"}
                       onClick={() => void handleSimulateEdit()}
                     >
+                      <GitCompareArrows size={13} aria-hidden="true" />
                       Simulate concurrent edit
                     </button>
                   </div>
 
                   <div className="proof-card">
                     <div className="proof-card-head">
-                      <span className="kpi-icon-chip" aria-hidden="true">
-                        <ShieldCheck size={13} />
+                      <span className="proof-icon pos" aria-hidden="true">
+                        <ShieldCheck size={14} />
                       </span>
                       <div>
-                        <h4>Employer Isolation Proof</h4>
+                        <h4>Employer isolation proof</h4>
                         <span className="code hint">HTTP 403 Forbidden</span>
                       </div>
                     </div>
                     <p>
-                      Attempt approval with a signed manager token from the opposite employer tenant and confirm zero payroll writes.
+                      Attempt sign-off using a signed manager token scoped to the opposite employer tenant and confirm zero payroll mutation.
                     </p>
                     <button
                       type="button"
@@ -885,6 +885,7 @@ export function ApprovalsWorkbench() {
                       disabled={busy}
                       onClick={() => void handleCrossTenantCheck()}
                     >
+                      <ShieldCheck size={13} aria-hidden="true" />
                       Verify cross-employer 403
                     </button>
                   </div>
