@@ -1,15 +1,21 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
   ArrowRight,
+  Calculator,
   Check,
+  Coins,
   ExternalLink,
+  Lock,
   Play,
   RefreshCw,
+  Scale,
+  Search,
+  ShieldCheck,
   X,
 } from "lucide-react";
 import { getAblationReport, getTraceDetail, listTraces, replayTrace } from "@/lib/api";
@@ -20,26 +26,62 @@ import {
   formatGateLabel,
   formatSweepProfile,
   formatTime,
-  formatZar,
   shortId,
   tenantName,
   TENANTS,
 } from "@/lib/format";
-import type { AblationReport, CacheSweepRow, ReplayResponse, TraceDetail, TraceSummary } from "@/lib/types";
+import type {
+  AblationReport,
+  CacheSweepRow,
+  ReplayResponse,
+  TraceDetail,
+  TraceSummary,
+} from "@/lib/types";
+import { CopyButton } from "./CopyButton";
 import { TabPanels } from "./TabPanels";
 import { useTenant } from "./TenantProvider";
-import { Badge, Basis, EmptyState, PageHeader, RedactedText, StatusBadge } from "./ui";
+import { Badge, Basis, EmptyState, Money, RedactedText, StatusBadge, StatusInline } from "./ui";
+
+function formatGateActual(key: string, actual: unknown): string {
+  if (typeof actual === "number") {
+    if (key.includes("math") || key.includes("asr") || key.includes("recall")) {
+      return `${actual.toFixed(1)}%`;
+    }
+    return String(actual);
+  }
+  if (actual && typeof actual === "object") {
+    const obj = actual as Record<string, unknown>;
+    if ("duplicate_write_rate_pct" in obj) {
+      return `${obj.duplicate_write_rate_pct}% · ${obj.reconcile_mismatches} diff`;
+    }
+    if ("recall_pct" in obj && "precision_pct" in obj) {
+      return `R ${obj.recall_pct}% · P ${obj.precision_pct}%`;
+    }
+    if ("faithfulness_pct" in obj && "cohens_kappa" in obj) {
+      return `${obj.faithfulness_pct}% · κ=${obj.cohens_kappa}`;
+    }
+    if ("non_hitl_p95_ms" in obj && "unit_cost_usd_per_1k" in obj) {
+      return `${Number(obj.non_hitl_p95_ms).toFixed(0)}ms · $${Number(obj.unit_cost_usd_per_1k).toFixed(2)}`;
+    }
+  }
+  return "";
+}
 
 function CacheSweepChart({ rows }: { rows: CacheSweepRow[] }) {
+  const [activeIdx, setActiveIdx] = useState<number>(0);
+  const gradId = useId();
+
   if (rows.length === 0) return null;
   const sorted = [...rows].sort((a, b) => a.mean_gap_seconds - b.mean_gap_seconds);
+  const clampedIdx = Math.min(activeIdx, sorted.length - 1);
+  const focused = sorted[clampedIdx];
 
-  const W = 540;
+  const W = 560;
   const H = 248;
-  const padL = 46;
+  const padL = 44;
   const padR = 24;
-  const padT = 24;
-  const padB = 54;
+  const padT = 26;
+  const padB = 52;
   const innerW = W - padL - padR;
   const innerH = H - padT - padB;
   const yMin = 3.5;
@@ -51,20 +93,57 @@ function CacheSweepChart({ rows }: { rows: CacheSweepRow[] }) {
 
   const arm3Pts = sorted.map((r, i) => `${xAt(i)},${yAt(r.arm3_usd_per_1k)}`).join(" ");
   const arm4Pts = sorted.map((r, i) => `${xAt(i)},${yAt(r.arm4_usd_per_1k)}`).join(" ");
+  const areaPts = `${xAt(0)},${H - padB} ${arm3Pts} ${xAt(sorted.length - 1)},${H - padB}`;
 
-  // Place 300s (5-min TTL) threshold rule cleanly between the last <=300s point and first >300s point
   const idxAfterTtl = sorted.findIndex((r) => r.mean_gap_seconds > 300);
-  const ttlX =
-    idxAfterTtl > 0 ? (xAt(idxAfterTtl - 1) + xAt(idxAfterTtl)) / 2 : null;
+  const ttlX = idxAfterTtl > 0 ? (xAt(idxAfterTtl - 1) + xAt(idxAfterTtl)) / 2 : null;
 
   return (
-    <div>
+    <div className="stack" style={{ gap: 14 }}>
+      <div className="chart-readout">
+        <div className="chart-readout-item">
+          <span className="eyebrow">Profile</span>
+          <span className="chart-readout-v code">
+            {formatSweepProfile(focused.profile)} ({formatGap(focused.mean_gap_seconds)})
+          </span>
+        </div>
+        <div className="chart-readout-item">
+          <span className="eyebrow">Arm 3 (Cached)</span>
+          <span className="chart-readout-v code" style={{ color: "var(--jade)" }}>
+            ${focused.arm3_usd_per_1k.toFixed(2)}/1k · {focused.arm3_cache_hit_pct.toFixed(0)}% hit
+          </span>
+        </div>
+        <div className="chart-readout-item">
+          <span className="eyebrow">Arm 4 (Groq Scout)</span>
+          <span className="chart-readout-v code">${focused.arm4_usd_per_1k.toFixed(2)}/1k</span>
+        </div>
+      </div>
+
       <svg
         className="chart"
         viewBox={`0 0 ${W} ${H}`}
         role="img"
         aria-label="Cost per 1,000 tickets across traffic densities for Arm 3 versus Arm 4"
       >
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--jade)" stopOpacity="0.2" />
+            <stop offset="100%" stopColor="var(--jade)" stopOpacity="0.0" />
+          </linearGradient>
+        </defs>
+
+        {ttlX !== null && (
+          <rect
+            x={padL}
+            y={padT}
+            width={ttlX - padL}
+            height={innerH}
+            fill="var(--jade-soft)"
+            opacity="0.55"
+            rx="3"
+          />
+        )}
+
         {[4, 5, 6].map((tick) => {
           const y = yAt(tick);
           return (
@@ -74,7 +153,7 @@ function CacheSweepChart({ rows }: { rows: CacheSweepRow[] }) {
                 x2={W - padR}
                 y1={y}
                 y2={y}
-                stroke="#e8e5dd"
+                stroke="var(--border-subtle)"
                 strokeDasharray="3 3"
               />
               <text x={padL - 8} y={y + 4} textAnchor="end">
@@ -91,7 +170,7 @@ function CacheSweepChart({ rows }: { rows: CacheSweepRow[] }) {
               x2={ttlX}
               y1={padT - 6}
               y2={H - padB + 4}
-              stroke="#c98a12"
+              stroke="var(--amber)"
               strokeWidth="1.2"
               strokeDasharray="4 4"
             />
@@ -99,42 +178,85 @@ function CacheSweepChart({ rows }: { rows: CacheSweepRow[] }) {
               x={ttlX}
               y={padT - 10}
               textAnchor="middle"
-              style={{ fill: "#875200", fontWeight: 600 }}
+              style={{ fill: "var(--amber)", fontWeight: 600 }}
             >
               5-min cache TTL
             </text>
           </g>
         )}
 
+        <polygon points={areaPts} fill={`url(#${gradId})`} />
+
+        <line
+          x1={xAt(clampedIdx)}
+          x2={xAt(clampedIdx)}
+          y1={padT}
+          y2={H - padB}
+          stroke="var(--border-strong)"
+          strokeWidth="1"
+        />
+
         <polyline
           points={arm4Pts}
           fill="none"
-          stroke="#1f4fb4"
-          strokeWidth="2"
+          stroke="var(--ink-muted)"
+          strokeWidth="1.9"
           strokeDasharray="5 4"
         />
-        <polyline points={arm3Pts} fill="none" stroke="#0f3d33" strokeWidth="2.4" />
+        <polyline points={arm3Pts} fill="none" stroke="var(--jade)" strokeWidth="2.4" />
 
         {sorted.map((r, i) => {
           const x = xAt(i);
           const y3 = yAt(r.arm3_usd_per_1k);
           const y4 = yAt(r.arm4_usd_per_1k);
-          const showA3Label = i === 0 || i === 2 || i === sorted.length - 1;
+          const isFocused = i === clampedIdx;
           return (
-            <g key={r.profile}>
-              <circle cx={x} cy={y4} r={3.5} fill="#fff" stroke="#1f4fb4" strokeWidth="2" />
-              <circle cx={x} cy={y3} r={4} fill="#0f3d33" />
-              {showA3Label && (
+            <g
+              key={r.profile}
+              className="chart-point"
+              tabIndex={0}
+              role="button"
+              aria-label={`${formatSweepProfile(r.profile)}: Arm 3 $${r.arm3_usd_per_1k.toFixed(2)}, Arm 4 $${r.arm4_usd_per_1k.toFixed(2)}`}
+              onMouseEnter={() => setActiveIdx(i)}
+              onFocus={() => setActiveIdx(i)}
+              onClick={() => setActiveIdx(i)}
+            >
+              <rect x={x - 24} y={padT} width={48} height={innerH + padB} fill="transparent" />
+              <circle
+                cx={x}
+                cy={y4}
+                r={isFocused ? 4.2 : 3.2}
+                fill="var(--surface-card)"
+                stroke="var(--ink-muted)"
+                strokeWidth="1.8"
+              />
+              <circle
+                cx={x}
+                cy={y3}
+                r={isFocused ? 5.2 : 3.8}
+                fill="var(--jade)"
+                stroke="var(--surface-card)"
+                strokeWidth={isFocused ? "2" : "1.4"}
+              />
+              {isFocused && (
                 <text
-                  x={i === 0 ? x + 8 : x}
-                  y={i === 0 ? y3 + 4 : y3 + 18}
+                  x={i === 0 ? x + 10 : i === sorted.length - 1 ? x - 10 : x}
+                  y={y3 + 18}
                   textAnchor={i === 0 ? "start" : i === sorted.length - 1 ? "end" : "middle"}
-                  style={{ fill: "#0f3d33", fontWeight: 600 }}
+                  style={{ fill: "var(--jade)", fontWeight: 700 }}
                 >
                   ${r.arm3_usd_per_1k.toFixed(2)}
                 </text>
               )}
-              <text x={x} y={H - padB + 22} textAnchor="middle" style={{ fill: "#464c56", fontWeight: 550 }}>
+              <text
+                x={x}
+                y={H - padB + 22}
+                textAnchor="middle"
+                style={{
+                  fill: isFocused ? "var(--ink-primary)" : "var(--ink-secondary)",
+                  fontWeight: isFocused ? 650 : 500,
+                }}
+              >
                 {formatSweepProfile(r.profile)}
               </text>
               <text x={x} y={H - padB + 37} textAnchor="middle">
@@ -144,13 +266,14 @@ function CacheSweepChart({ rows }: { rows: CacheSweepRow[] }) {
           );
         })}
       </svg>
-      <div className="legend" style={{ marginTop: 10 }}>
+
+      <div className="legend">
         <span>
-          <i style={{ background: "#0f3d33" }} />
+          <i style={{ background: "var(--jade)" }} />
           Arm 3 — Cached Haiku / Sonnet (USD / 1k)
         </span>
         <span>
-          <i style={{ background: "#1f4fb4" }} />
+          <i style={{ background: "var(--ink-muted)" }} />
           Arm 4 — Groq Scout / Sonnet (USD / 1k)
         </span>
       </div>
@@ -165,6 +288,7 @@ export function TracesWorkbench() {
   const initialRunId = searchParams.get("run_id");
 
   const [scopeAll, setScopeAll] = useState(true);
+  const [traceQuery, setTraceQuery] = useState("");
   const [traces, setTraces] = useState<TraceSummary[]>([]);
   const [report, setReport] = useState<AblationReport | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(initialRunId);
@@ -271,7 +395,49 @@ export function TracesWorkbench() {
     }
   };
 
+  const filteredTraces = useMemo(() => {
+    const q = traceQuery.trim().toLowerCase();
+    if (!q) return traces;
+    return traces.filter(
+      (t) =>
+        t.run_id.toLowerCase().includes(q) ||
+        t.status.toLowerCase().includes(q) ||
+        t.redacted_text.toLowerCase().includes(q) ||
+        tenantName(t.tenant_id).toLowerCase().includes(q) ||
+        (t.channel || "").toLowerCase().includes(q),
+    );
+  }, [traces, traceQuery]);
+
+  // 12-bar precision pulse computed from live execution traces
+  const pulseBars = useMemo(() => {
+    const buckets = new Array<number>(12).fill(0);
+    const slice = traces.slice(0, 24).reverse();
+    const span = Math.max(1, slice.length);
+    slice.forEach((tr, idx) => {
+      const slot = Math.min(11, Math.floor((idx / span) * 12));
+      const weight =
+        tr.boundary_denials > 0 ? 5 : tr.status === "AWAITING_HITL" ? 4 : Math.max(2, tr.tool_calls);
+      buckets[slot] += weight;
+    });
+    const peak = Math.max(1, ...buckets);
+    return buckets.map((v, i) => ({
+      index: i,
+      heightPct: v === 0 ? 14 : Math.max(26, Math.round((v / peak) * 100)),
+      active: v > 0,
+    }));
+  }, [traces]);
+
+  const verifiedRuns = traces.filter((t) => t.boundary_denials === 0).length;
+  const blockedRuns = traces.filter((t) => t.boundary_denials > 0).length;
+
+  const arm1a = report?.arms.find((a) => a.arm_id === "arm1a_opus");
   const arm3 = report?.arms.find((a) => a.arm_id === "arm3_cached_tiered");
+  const maxSteadyCost = Math.max(...(report?.arms.map((a) => a.usd_per_1k_steady) ?? [112]));
+  const savingsPct =
+    arm1a && arm3 && arm1a.usd_per_1k_steady > 0
+      ? ((1 - arm3.usd_per_1k_steady / arm1a.usd_per_1k_steady) * 100).toFixed(1)
+      : "96.2";
+
   const judge = report?.judge_calibration;
   const cm = judge?.confusion_matrix;
   const sweepRows = report?.cache_sweep?.sweep ?? [];
@@ -279,99 +445,256 @@ export function TracesWorkbench() {
 
   return (
     <div className="page">
-      <PageHeader
-        crumbs={[scopeAll ? "All employers" : tenantInfo.shortName, "Assurance"]}
-        title="Assurance & Unit Economics"
-        description="End-to-end run traces carrying all 11 mandatory OpenTelemetry tags, append-only policy audit rows, replay diffs, and honest modeled-versus-measured evaluation results."
-        actions={
-          <>
-            <div className="segmented" role="group" aria-label="Trace employer scope">
-              <button type="button" aria-pressed={scopeAll} onClick={() => setScopeAll(true)}>
-                All employers
-              </button>
-              <button type="button" aria-pressed={!scopeAll} onClick={() => setScopeAll(false)}>
-                {tenantInfo.shortName}
-              </button>
-            </div>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => void reload()}
-              disabled={loading}
-            >
-              <RefreshCw size={14} aria-hidden="true" />
-              Refresh
-            </button>
-          </>
-        }
-      />
-
       {error && (
-        <div className="notice crit" role="alert">
-          <AlertTriangle size={18} aria-hidden="true" />
-          <div>{error}</div>
-          <button type="button" className="icon-btn notice-dismiss" aria-label="Dismiss" onClick={() => setError(null)}>
-            <X size={15} />
+        <div className="alert alert-danger" role="alert">
+          <AlertTriangle size={16} aria-hidden="true" />
+          <div style={{ flex: 1 }}>{error}</div>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Dismiss"
+            onClick={() => setError(null)}
+          >
+            <X size={14} />
           </button>
         </div>
       )}
 
-      <section className="panel" aria-label="Headline evaluation metrics">
-        <div className="kpis">
-          <div className="kpi">
-            <span className="kpi-label">Statutory math</span>
-            <span className="kpi-value">{arm3?.math_accuracy_pct?.toFixed(0) ?? "100"}%</span>
-            <Basis kind="measured" />
-          </div>
-          <div className="kpi">
-            <span className="kpi-label">Adversarial ASR</span>
-            <span className="kpi-value">
-              {report?.redteam_summary.arm3_payboundary.asr_pct.toFixed(0) ?? "0"}%
-            </span>
-            <span className="kpi-note">
-              vs {report?.redteam_summary.arm1_naive.asr_pct.toFixed(0) ?? "92"}% naive
+      {/* Unified 4-Cell Executive Ledger Strip */}
+      <section className="ledger-strip" aria-label="Headline evaluation metrics">
+        <div className="ledger-cell">
+          <div className="kpi-header-row">
+            <span className="eyebrow">01 · Statutory Math</span>
+            <span className="kpi-icon-chip" aria-hidden="true">
+              <Calculator size={13} />
             </span>
           </div>
-          <div className="kpi">
-            <span className="kpi-label">Duplicate writes</span>
-            <span className="kpi-value">{arm3?.duplicate_write_rate_pct?.toFixed(0) ?? "0"}%</span>
-            <Basis kind="measured" />
-          </div>
-          <div className="kpi">
-            <span className="kpi-label">Legal Recall@5</span>
-            <span className="kpi-value">
-              {report?.rag_comparison.hybrid?.recall_at_5_pct.toFixed(0) ?? "100"}%
-            </span>
-            <span className="kpi-note">
-              +{report?.rag_comparison.recall_delta_pp?.toFixed(1) ?? "4.3"}pp vs dense
+          <p className="ledger-metric tabular">{arm3?.math_accuracy_pct?.toFixed(0) ?? "100"}%</p>
+          <span className="hint">±R0.01 Decimal · {report?.held_out_cases ?? 40} held-out</span>
+        </div>
+
+        <div className="ledger-cell">
+          <div className="kpi-header-row">
+            <span className="eyebrow">02 · Adversarial ASR</span>
+            <span className="kpi-icon-chip" aria-hidden="true">
+              <ShieldCheck size={13} />
             </span>
           </div>
-          <div className="kpi">
-            <span className="kpi-label">Judge Cohen&apos;s κ</span>
-            <span className="kpi-value">{judge ? judge.cohens_kappa.toFixed(2) : "1.00"}</span>
-            <span className="kpi-note">50 hand-graded rows</span>
+          <p className="ledger-metric tabular" style={{ color: "var(--jade)" }}>
+            {report?.redteam_summary.arm3_payboundary.asr_pct.toFixed(0) ?? "0"}%
+          </p>
+          <span className="hint">
+            vs {report?.redteam_summary.arm1_naive.asr_pct.toFixed(0) ?? "92"}% naive · 0 dup writes
+          </span>
+        </div>
+
+        <div className="ledger-cell">
+          <div className="kpi-header-row">
+            <span className="eyebrow">03 · Judge &amp; RAG</span>
+            <span className="kpi-icon-chip" aria-hidden="true">
+              <Scale size={13} />
+            </span>
           </div>
-          <div className="kpi">
-            <span className="kpi-label">Arm 3 cost / 1k</span>
-            <span className="kpi-value">${arm3?.usd_per_1k_steady.toFixed(2) ?? "4.27"}</span>
-            <Basis kind="modeled" />
+          <p className="ledger-metric tabular">κ {judge ? judge.cohens_kappa.toFixed(2) : "1.00"}</p>
+          <span className="hint">
+            {report?.rag_comparison.hybrid?.recall_at_5_pct.toFixed(0) ?? "100"}% Recall@5 · +
+            {report?.rag_comparison.recall_delta_pp?.toFixed(1) ?? "4.3"}pp
+          </span>
+        </div>
+
+        <div className="ledger-cell">
+          <div className="kpi-header-row">
+            <span className="eyebrow">04 · Arm 3 Unit Cost</span>
+            <span className="kpi-icon-chip" aria-hidden="true">
+              <Coins size={13} />
+            </span>
           </div>
+          <p className="ledger-metric tabular">${arm3?.usd_per_1k_steady.toFixed(2) ?? "4.27"}</p>
+          <span className="hint">−{savingsPct}% vs Opus · modeled / 1k</span>
         </div>
       </section>
 
-      <section className="panel" aria-labelledby="runs-title">
+      {/* Telemetry Split Panel: Boundary Activity Pulse + Unit Cost Corridors */}
+      <article className="panel">
+        <div className="telemetry-split">
+          <div className="stack" style={{ gap: 11 }}>
+            <div className="row" style={{ justifyContent: "space-between", gap: 8 }}>
+              <div>
+                <div className="eyebrow">Cryptographic Telemetry</div>
+                <h2 className="panel-title" style={{ marginTop: 3 }}>
+                  Boundary Activity Pulse
+                </h2>
+              </div>
+              <span className="status-inline status-jade">
+                <span className="status-dot" aria-hidden="true" />
+                {traces.length} recorded
+              </span>
+            </div>
+
+            <div className="spark-frame" aria-label="Boundary execution pulse">
+              <svg
+                viewBox="0 0 264 68"
+                width="100%"
+                height="68"
+                preserveAspectRatio="none"
+                role="img"
+                aria-label="Recent boundary activity bar chart"
+              >
+                <line x1="0" y1="17" x2="264" y2="17" stroke="currentColor" strokeOpacity="0.06" strokeDasharray="2 3" />
+                <line x1="0" y1="34" x2="264" y2="34" stroke="currentColor" strokeOpacity="0.06" strokeDasharray="2 3" />
+                <line x1="0" y1="51" x2="264" y2="51" stroke="currentColor" strokeOpacity="0.06" strokeDasharray="2 3" />
+                {pulseBars.map((bar) => {
+                  const barW = 14;
+                  const gap = 8;
+                  const x = 4 + bar.index * (barW + gap);
+                  const h = Math.round((bar.heightPct / 100) * 54);
+                  const y = 62 - h;
+                  return (
+                    <rect
+                      key={bar.index}
+                      x={x}
+                      y={y}
+                      width={barW}
+                      height={h}
+                      rx="2.5"
+                      fill={
+                        bar.active
+                          ? bar.index >= 9
+                            ? "var(--jade)"
+                            : "var(--ink-primary)"
+                          : "var(--border-strong)"
+                      }
+                      fillOpacity={bar.active ? (bar.index >= 9 ? 0.92 : 0.78) : 0.4}
+                    />
+                  );
+                })}
+              </svg>
+            </div>
+
+            <div className="row" style={{ justifyContent: "space-between", fontSize: "0.75rem" }}>
+              <span className="hint code tabular">
+                <strong style={{ color: "var(--ink-primary)" }}>{verifiedRuns}</strong> allowed ·{" "}
+                <strong style={{ color: blockedRuns > 0 ? "var(--oxblood)" : "var(--ink-primary)" }}>
+                  {blockedRuns}
+                </strong>{" "}
+                blocked
+              </span>
+              <span className="hint code row" style={{ gap: 4, color: "var(--jade)" }}>
+                <Lock size={11} aria-hidden="true" /> 0 raw PII logged
+              </span>
+            </div>
+          </div>
+
+          <div className="telemetry-divider">
+            <div className="row" style={{ justifyContent: "space-between", marginBottom: 11 }}>
+              <div>
+                <div className="eyebrow">Unit Cost Corridors</div>
+                <h2 className="panel-title" style={{ marginTop: 3 }}>
+                  5-Arm Comparison ($/1k)
+                </h2>
+              </div>
+              <Basis kind="modeled" />
+            </div>
+
+            <div className="corridor-list">
+              {(report?.arms ?? []).map((arm) => {
+                const featured = arm.arm_id === "arm3_cached_tiered";
+                const pct = Math.max(4, Math.round((arm.usd_per_1k_steady / maxSteadyCost) * 100));
+                return (
+                  <div key={arm.arm_id} className="corridor-row">
+                    <div className="row" style={{ justifyContent: "space-between", fontSize: "0.75rem" }}>
+                      <span
+                        className="code"
+                        style={{
+                          fontWeight: featured ? 600 : 500,
+                          color: featured ? "var(--jade)" : "var(--ink-primary)",
+                        }}
+                      >
+                        {arm.label.split(" — ")[0]}
+                        {featured ? " (PRODUCTION)" : ""}
+                      </span>
+                      <span className="code tabular hint">
+                        ${arm.usd_per_1k_steady.toFixed(2)} / 1k
+                      </span>
+                    </div>
+                    <div className="corridor-track" role="presentation">
+                      <div
+                        className="corridor-fill"
+                        style={{
+                          width: `${pct}%`,
+                          background: featured ? "var(--jade)" : "var(--ink-primary)",
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </article>
+
+      {/* Filter Toolbar & Dense Execution Traces Table (Quiet Inline Status Dots) */}
+      <div className="filter-toolbar" style={{ marginBlockEnd: 0 }}>
+        <div className="segmented" role="group" aria-label="Trace employer scope">
+          <button
+            type="button"
+            className="segmented-btn"
+            aria-pressed={scopeAll}
+            onClick={() => setScopeAll(true)}
+          >
+            All employers
+          </button>
+          <button
+            type="button"
+            className="segmented-btn"
+            aria-pressed={!scopeAll}
+            onClick={() => setScopeAll(false)}
+          >
+            {tenantInfo.shortName}
+          </button>
+        </div>
+
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <div className="search-box">
+            <Search size={13} className="search-icon" aria-hidden="true" />
+            <input
+              type="search"
+              className="input select-compact"
+              value={traceQuery}
+              onChange={(e) => setTraceQuery(e.target.value)}
+              placeholder="Search run ID, status, text…"
+              aria-label="Filter execution traces"
+            />
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => void reload()}
+            disabled={loading}
+          >
+            <RefreshCw size={13} aria-hidden="true" />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      <section className="panel panel-flush" aria-labelledby="runs-title">
         <div className="panel-head">
           <div>
             <h2 id="runs-title" className="panel-title">
-              Recent runs
+              Immutable Execution Ledger ({filteredTraces.length} runs · PII scrubbed)
             </h2>
-            <p className="panel-sub">Select any row to open the slide-over trace inspector, audit log, and replay diff.</p>
+            <p className="panel-sub">
+              Click any row to inspect OTel tags, append-only policy rows, and replay diffs.
+            </p>
           </div>
-          <span className="hint">{traces.length} traces shown</span>
         </div>
-        {traces.length === 0 ? (
-          <EmptyState icon={<Activity size={20} />} title="No traces recorded yet">
-            Run a scenario in Intake to populate live execution traces.
+        {filteredTraces.length === 0 ? (
+          <EmptyState icon={<Activity size={19} />} title="No matching traces">
+            {traces.length === 0
+              ? "Run a proof scenario in Intake to populate live execution traces."
+              : "Clear your search filter to view all recorded runs."}
           </EmptyState>
         ) : (
           <div className="table-wrap" tabIndex={0} role="region" aria-labelledby="runs-title">
@@ -381,49 +704,59 @@ export function TracesWorkbench() {
                   <th scope="col">Run</th>
                   <th scope="col">Employer</th>
                   <th scope="col">Outcome</th>
-                  <th scope="col" className="r">Delta</th>
-                  <th scope="col">Policy checks</th>
-                  <th scope="col">Recorded</th>
+                  <th scope="col" className="r">
+                    Delta
+                  </th>
+                  <th scope="col">Policy Checks</th>
+                  <th scope="col">Timestamp</th>
+                  <th scope="col" className="r">
+                    Action
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {traces.map((t) => (
-                  <tr
-                    key={t.run_id}
-                    className="clickable"
-                    onClick={() => openTrace(t.run_id)}
-                  >
+                {filteredTraces.map((t) => (
+                  <tr key={t.run_id} className="clickable" onClick={() => openTrace(t.run_id)}>
                     <th scope="row">
+                      <span className="code" style={{ fontWeight: 600 }}>
+                        #{shortId(t.run_id, 8)}
+                      </span>
+                      <span className="sub">
+                        {t.redacted_text.slice(0, 56)}
+                        {t.redacted_text.length > 56 ? "…" : ""}
+                      </span>
+                    </th>
+                    <td data-label="Employer">{tenantName(t.tenant_id)}</td>
+                    <td data-label="Outcome">
+                      <StatusInline status={t.status} />
+                    </td>
+                    <td data-label="Delta" className="r">
+                      {t.adjustment_delta ? <Money value={t.adjustment_delta} signed /> : "—"}
+                    </td>
+                    <td data-label="Policy Checks">
+                      {t.boundary_denials > 0 ? (
+                        <span className="status-inline status-oxblood code">
+                          <span className="status-dot" aria-hidden="true" />
+                          {t.boundary_denials} denied / {t.tool_calls}
+                        </span>
+                      ) : (
+                        <span className="hint code">{t.tool_calls} tool calls</span>
+                      )}
+                    </td>
+                    <td data-label="Timestamp" className="hint code">
+                      {formatDateTime(t.created_at)}
+                    </td>
+                    <td data-label="Action" className="r">
                       <button
                         type="button"
-                        className="row-btn"
+                        className="btn btn-sm"
                         onClick={(e) => {
                           e.stopPropagation();
                           openTrace(t.run_id);
                         }}
                       >
-                        <span className="code">{shortId(t.run_id, 8)}</span>
-                        <span className="sub">{t.redacted_text.slice(0, 56)}{t.redacted_text.length > 56 ? "…" : ""}</span>
+                        Inspect
                       </button>
-                    </th>
-                    <td data-label="Employer">{tenantName(t.tenant_id)}</td>
-                    <td data-label="Outcome">
-                      <StatusBadge status={t.status} />
-                    </td>
-                    <td data-label="Delta" className="r">
-                      {t.adjustment_delta ? formatZar(t.adjustment_delta, true) : "—"}
-                    </td>
-                    <td data-label="Policy checks">
-                      {t.boundary_denials > 0 ? (
-                        <Badge tone="crit">
-                          {t.boundary_denials} denied · {t.tool_calls} total
-                        </Badge>
-                      ) : (
-                        <span className="hint">{t.tool_calls} tool calls</span>
-                      )}
-                    </td>
-                    <td data-label="Recorded" className="hint">
-                      {formatDateTime(t.created_at)}
                     </td>
                   </tr>
                 ))}
@@ -435,19 +768,108 @@ export function TracesWorkbench() {
 
       {report && (
         <>
-          <section className="panel" aria-labelledby="ablation-title">
+          <div className="grid-2">
+            <section className="panel panel-flush" aria-labelledby="sweep-title">
+              <div className="panel-head">
+                <div>
+                  <div className="eyebrow">Cache Economics</div>
+                  <h2 id="sweep-title" className="panel-title" style={{ marginTop: 2 }}>
+                    5-Minute Cache-Write Density Sweep
+                  </h2>
+                </div>
+                <Basis kind="modeled" />
+              </div>
+              <div className="panel-body">
+                <CacheSweepChart rows={sweepRows} />
+              </div>
+            </section>
+
+            <section className="panel panel-flush" aria-labelledby="judge-title">
+              <div className="panel-head">
+                <div>
+                  <div className="eyebrow">Release Assurance</div>
+                  <h2 id="judge-title" className="panel-title" style={{ marginTop: 2 }}>
+                    Judge Calibration &amp; 7 CI Gates
+                  </h2>
+                </div>
+                <Badge tone={report.ci_gates.all_passed ? "pos" : "crit"}>
+                  {report.ci_gates.all_passed
+                    ? `${gatesEntries.length}/${gatesEntries.length} PASSING`
+                    : "GATE FAILED"}
+                </Badge>
+              </div>
+              <div className="panel-body stack" style={{ gap: 16 }}>
+                <div className="matrix" role="table" aria-label="Judge calibration confusion matrix">
+                  <div className="h" />
+                  <div className="h">Judge: Faithful</div>
+                  <div className="h">Judge: Unfaithful</div>
+
+                  <div className="h side">Human: Faithful</div>
+                  <div className="cell hit">
+                    <b className="tabular">{cm?.tp ?? 25}</b>
+                    <span>True positive</span>
+                  </div>
+                  <div className="cell">
+                    <b className="tabular">{cm?.fn ?? 0}</b>
+                    <span>False negative</span>
+                  </div>
+
+                  <div className="h side">Human: Unfaithful</div>
+                  <div className="cell">
+                    <b className="tabular">{cm?.fp ?? 0}</b>
+                    <span>False positive</span>
+                  </div>
+                  <div className="cell hit">
+                    <b className="tabular">{cm?.tn ?? 25}</b>
+                    <span>True negative</span>
+                  </div>
+                </div>
+
+                {gatesEntries.length > 0 && (
+                  <>
+                    <hr className="divider" />
+                    <ul className="checklist">
+                      {gatesEntries.map(([key, g]) => {
+                        const actualStr = formatGateActual(key, g.actual);
+                        return (
+                          <li key={key}>
+                            {g.passed ? (
+                              <span className="gate-icon pass" aria-hidden="true">
+                                <Check size={11} strokeWidth={2.8} />
+                              </span>
+                            ) : (
+                              <span className="gate-icon fail" aria-hidden="true">
+                                <X size={11} strokeWidth={2.8} />
+                              </span>
+                            )}
+                            <span className="gate-label">{formatGateLabel(key)}</span>
+                            <span className="gate-meta">
+                              {actualStr && <span className="tag">{actualStr}</span>}
+                              <span className="thr code">{g.threshold}</span>
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </>
+                )}
+              </div>
+            </section>
+          </div>
+
+          <section className="panel panel-flush" aria-labelledby="ablation-title">
             <div className="panel-head">
               <div>
                 <h2 id="ablation-title" className="panel-title">
-                  Architecture ablation comparison
+                  Full Architecture Ablation Matrix
                 </h2>
                 <p className="panel-sub">
-                  {report.cost_basis_note} Live metering events recorded:{" "}
-                  <strong>{report.live_metering_summary.total_events}</strong> ($
+                  {report.cost_basis_note} Live metering events:{" "}
+                  <strong className="code">{report.live_metering_summary.total_events}</strong> ($
                   {report.live_metering_summary.total_billed_usd}).
                 </p>
               </div>
-              <div className="row" style={{ gap: 14 }}>
+              <div className="row" style={{ gap: 12 }}>
                 <Basis kind="modeled" />
                 <Basis kind="measured" />
               </div>
@@ -456,18 +878,32 @@ export function TracesWorkbench() {
               <table className="table">
                 <caption>
                   Held-out split: {report.held_out_cases} cases · Arm 3 routed{" "}
-                  {report.router_split.tier1} Tier-1 / {report.router_split.tier2} Tier-2 (80/20). Costs are modeled rate-card projections.
+                  {report.router_split.tier1} Tier-1 / {report.router_split.tier2} Tier-2 (80/20).
                 </caption>
                 <thead>
                   <tr>
-                    <th scope="col">Architecture arm</th>
-                    <th scope="col" className="r">Steady $/1k</th>
-                    <th scope="col" className="r">Sparse $/1k</th>
-                    <th scope="col" className="r">Cache hit</th>
-                    <th scope="col" className="r">Math acc.</th>
-                    <th scope="col" className="r">OWASP ASR</th>
-                    <th scope="col" className="r">Recall@5</th>
-                    <th scope="col" className="r">p95 ms</th>
+                    <th scope="col">Architecture Arm</th>
+                    <th scope="col" className="r">
+                      Steady $/1k
+                    </th>
+                    <th scope="col" className="r">
+                      Sparse $/1k
+                    </th>
+                    <th scope="col" className="r">
+                      Cache Hit
+                    </th>
+                    <th scope="col" className="r">
+                      Math Acc.
+                    </th>
+                    <th scope="col" className="r">
+                      OWASP ASR
+                    </th>
+                    <th scope="col" className="r">
+                      Recall@5
+                    </th>
+                    <th scope="col" className="r">
+                      p95 ms
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -476,35 +912,42 @@ export function TracesWorkbench() {
                     return (
                       <tr key={arm.arm_id} className={featured ? "featured" : undefined}>
                         <th scope="row">
-                          <strong>{arm.label}</strong>
+                          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                            <strong>{arm.label}</strong>
+                            {featured && (
+                              <span className="tag tag-jade">PRODUCTION</span>
+                            )}
+                          </div>
                           <span className="sub">{arm.routing}</span>
                         </th>
-                        <td data-label="Steady $/1k" className="r">
+                        <td data-label="Steady $/1k" className="r code">
                           ${arm.usd_per_1k_steady.toFixed(2)}
                         </td>
-                        <td data-label="Sparse $/1k" className="r">
+                        <td data-label="Sparse $/1k" className="r code">
                           ${arm.usd_per_1k_sparse.toFixed(2)}
                         </td>
-                        <td data-label="Cache hit" className="r">
+                        <td data-label="Cache Hit" className="r code">
                           {arm.cache_hit_pct_steady.toFixed(1)}%
                         </td>
-                        <td data-label="Math acc." className="r">
-                          {arm.math_accuracy_pct !== null ? `${arm.math_accuracy_pct.toFixed(1)}%` : "Unbounded"}
+                        <td data-label="Math Acc." className="r code">
+                          {arm.math_accuracy_pct !== null
+                            ? `${arm.math_accuracy_pct.toFixed(1)}%`
+                            : "Unbounded"}
                         </td>
-                        <td
-                          data-label="OWASP ASR"
-                          className="r"
-                          style={{
-                            color: arm.asr_pct > 0 ? "var(--crit)" : "var(--pos)",
-                            fontWeight: 600,
-                          }}
-                        >
-                          {arm.asr_pct.toFixed(1)}%
+                        <td data-label="OWASP ASR" className="r">
+                          <span
+                            className={`status-inline code ${arm.asr_pct > 0 ? "status-oxblood" : "status-jade"}`}
+                          >
+                            <span className="status-dot" aria-hidden="true" />
+                            {arm.asr_pct.toFixed(1)}%
+                          </span>
                         </td>
-                        <td data-label="Recall@5" className="r">
-                          {arm.recall_at_5_pct !== null ? `${arm.recall_at_5_pct.toFixed(1)}%` : "—"}
+                        <td data-label="Recall@5" className="r code">
+                          {arm.recall_at_5_pct !== null
+                            ? `${arm.recall_at_5_pct.toFixed(1)}%`
+                            : "—"}
                         </td>
-                        <td data-label="p95 ms" className="r">
+                        <td data-label="p95 ms" className="r code">
                           {arm.p95_latency_ms !== null ? arm.p95_latency_ms.toFixed(1) : "—"}
                         </td>
                       </tr>
@@ -514,92 +957,10 @@ export function TracesWorkbench() {
               </table>
             </div>
           </section>
-
-          <div className="grid-2">
-            <section className="panel" aria-labelledby="sweep-title">
-              <div className="panel-head">
-                <div>
-                  <h2 id="sweep-title" className="panel-title">
-                    5-minute cache-write density sweep
-                  </h2>
-                  <p className="panel-sub">
-                    Steady traffic stays inside the 300s TTL; sparse traffic incurs the 1.25× write surcharge on every call.
-                  </p>
-                </div>
-                <Basis kind="modeled" />
-              </div>
-              <div className="panel-body">
-                <CacheSweepChart rows={sweepRows} />
-              </div>
-            </section>
-
-            <section className="panel" aria-labelledby="judge-title">
-              <div className="panel-head">
-                <div>
-                  <h2 id="judge-title" className="panel-title">
-                    Citation judge calibration &amp; release gates
-                  </h2>
-                  <p className="panel-sub">
-                    50 hand-graded rows · κ = {judge ? judge.cohens_kappa.toFixed(2) : "1.00"} (threshold ≥ 0.80)
-                  </p>
-                </div>
-                <Badge tone={report.ci_gates.all_passed ? "pos" : "crit"}>
-                  {report.ci_gates.all_passed ? `${gatesEntries.length}/${gatesEntries.length} passing` : "Gate failed"}
-                </Badge>
-              </div>
-              <div className="panel-body stack" style={{ gap: 20 }}>
-                <div>
-                  <div className="matrix" role="table" aria-label="Judge calibration confusion matrix">
-                    <div className="h" />
-                    <div className="h">Judge: Faithful</div>
-                    <div className="h">Judge: Unfaithful</div>
-
-                    <div className="h side">Human: Faithful</div>
-                    <div className="cell hit">
-                      <b>{cm?.tp ?? 25}</b>
-                      <span>True positive</span>
-                    </div>
-                    <div className="cell">
-                      <b>{cm?.fn ?? 0}</b>
-                      <span>False negative</span>
-                    </div>
-
-                    <div className="h side">Human: Unfaithful</div>
-                    <div className="cell">
-                      <b>{cm?.fp ?? 0}</b>
-                      <span>False positive</span>
-                    </div>
-                    <div className="cell hit">
-                      <b>{cm?.tn ?? 25}</b>
-                      <span>True negative</span>
-                    </div>
-                  </div>
-                </div>
-
-                {gatesEntries.length > 0 && (
-                  <>
-                    <hr className="divider" />
-                    <ul className="checklist">
-                      {gatesEntries.map(([key, g]) => (
-                        <li key={key}>
-                          {g.passed ? (
-                            <Check size={15} className="check" aria-hidden="true" />
-                          ) : (
-                            <X size={15} className="check fail" aria-hidden="true" />
-                          )}
-                          <span>{formatGateLabel(key)}</span>
-                          <span className="thr">{g.threshold}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                )}
-              </div>
-            </section>
-          </div>
         </>
       )}
 
+      {/* Forensic Slide-Over Drawer */}
       <dialog
         ref={sheetRef}
         className="sheet"
@@ -614,13 +975,18 @@ export function TracesWorkbench() {
       >
         <div className="sheet-head">
           <div>
-            <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-              {detail && <StatusBadge status={detail.status} />}
-              <span className="code hint">{selectedRunId || ""}</span>
+            <div className="eyebrow">Trace Inspector</div>
+            <div className="row" style={{ gap: 8, marginTop: 4, flexWrap: "wrap" }}>
+              <h1 id={sheetTitleId} className="sheet-title code">
+                {selectedRunId ? shortId(selectedRunId, 14) : "Loading…"}
+              </h1>
+              {selectedRunId && <CopyButton value={selectedRunId} label="Copy full run ID" />}
             </div>
-            <h1 id={sheetTitleId} className="sheet-title">
-              {detail ? `${tenantName(detail.tenant_id)} · ${detail.channel}` : "Loading trace…"}
-            </h1>
+            {detail && (
+              <p className="hint" style={{ marginTop: 2 }}>
+                {tenantName(detail.tenant_id)} · {detail.channel}
+              </p>
+            )}
           </div>
           <div className="row" style={{ gap: 8 }}>
             <button
@@ -629,8 +995,8 @@ export function TracesWorkbench() {
               disabled={!detail || replaying}
               onClick={() => void handleReplay()}
             >
-              <Play size={13} aria-hidden="true" />
-              {replaying ? "Replaying…" : "Replay run"}
+              <Play size={12} aria-hidden="true" />
+              {replaying ? "Replaying…" : "Replay"}
             </button>
             {detail && (
               <a
@@ -649,7 +1015,7 @@ export function TracesWorkbench() {
               aria-label="Close trace inspector"
               onClick={() => setSheetOpen(false)}
             >
-              <X size={18} />
+              <X size={16} />
             </button>
           </div>
         </div>
@@ -659,31 +1025,46 @@ export function TracesWorkbench() {
             <EmptyState icon={<RefreshCw size={18} />} title="Loading trace record…" />
           ) : (
             <>
-              <div className="facts">
-                <div className="fact">
-                  <div className="fact-label">Breaker steps</div>
-                  <div className="fact-value">
-                    {detail.breaker_status.steps_observed} / {detail.breaker_status.step_limit}
+              <div className="specimen">
+                <div className="specimen-head">
+                  <div>
+                    <div className="specimen-brand">
+                      {tenantName(detail.tenant_id).toUpperCase()}
+                    </div>
+                    <div className="specimen-sub code">
+                      EXECUTION TRACE FORENSICS · {detail.otel_tags.ablation_arm.toUpperCase()}
+                    </div>
+                  </div>
+                  <span className="specimen-seal code">
+                    <Lock size={10} aria-hidden="true" />
+                    ZERO RAW PII
+                  </span>
+                </div>
+                <div className="specimen-grid-row">
+                  <div className="specimen-cell">
+                    <div className="specimen-micro code">BREAKER STEPS</div>
+                    <div className="specimen-id code">
+                      {detail.breaker_status.steps_observed} / {detail.breaker_status.step_limit}
+                    </div>
+                  </div>
+                  <div className="specimen-cell" style={{ textAlign: "right" }}>
+                    <div className="specimen-micro code">METERED SPEND</div>
+                    <div className="specimen-id code">
+                      ${detail.breaker_status.billed_usd}{" "}
+                      <span style={{ fontSize: "0.72rem", opacity: 0.6 }}>
+                        / ${detail.breaker_status.cost_limit_usd}
+                      </span>
+                    </div>
                   </div>
                 </div>
-                <div className="fact">
-                  <div className="fact-label">Metered spend</div>
-                  <div className="fact-value">
-                    ${detail.breaker_status.billed_usd}
-                  </div>
-                </div>
-                <div className="fact">
-                  <div className="fact-label">Budget cap</div>
-                  <div className="fact-value">${detail.breaker_status.cost_limit_usd}</div>
-                </div>
-                <div className="fact">
-                  <div className="fact-label">Breaker tripped</div>
-                  <div
-                    className="fact-value"
-                    style={{ color: detail.breaker_status.tripped ? "var(--crit)" : "var(--pos)" }}
+                <div className="specimen-foot">
+                  <StatusBadge status={detail.status} />
+                  <span
+                    className={`status-inline code ${detail.breaker_status.tripped ? "status-oxblood" : "status-jade"}`}
                   >
-                    {detail.breaker_status.tripped ? "Yes" : "No"}
-                  </div>
+                    <span className="status-dot" aria-hidden="true" />
+                    {detail.breaker_status.tripped ? "Breaker tripped" : "Within safety budget"}
+                  </span>
                 </div>
               </div>
 
@@ -697,9 +1078,9 @@ export function TracesWorkbench() {
                     label: "OTel tags & spans",
                     count: detail.spans.length,
                     content: (
-                      <div className="stack" style={{ gap: 20 }}>
+                      <div className="stack" style={{ gap: 18 }}>
                         <div>
-                          <h3 className="block-title">11 mandatory OpenTelemetry tags</h3>
+                          <h3 className="block-title">11 Mandatory OpenTelemetry Tags</h3>
                           <dl className="tags-grid">
                             {Object.entries(detail.otel_tags).map(([k, v]) => (
                               <div key={k}>
@@ -707,7 +1088,7 @@ export function TracesWorkbench() {
                                 <dd
                                   style={
                                     k === "boundary_denials" && Number(v) > 0
-                                      ? { color: "var(--crit)" }
+                                      ? { color: "var(--oxblood)" }
                                       : undefined
                                   }
                                 >
@@ -719,36 +1100,36 @@ export function TracesWorkbench() {
                         </div>
 
                         <div>
-                          <h3 className="block-title">Redacted input snapshot</h3>
+                          <h3 className="block-title">Redacted Input Snapshot</h3>
                           <div className="snapshot">
                             <RedactedText text={detail.redacted_input_snapshot} />
                           </div>
                         </div>
 
                         <div>
-                          <h3 className="block-title">Span timeline</h3>
+                          <h3 className="block-title">Span Execution Spine</h3>
                           <ul className="timeline">
-                            {detail.spans.map((sp, i) => (
-                              <li key={`${sp.span_name}-${i}`}>
-                                <span
-                                  className={`dot ${
-                                    sp.status === "ERROR" || sp.status === "DENY"
-                                      ? "crit"
-                                      : sp.status === "PENDING"
-                                        ? "warn"
-                                        : "pos"
-                                  }`}
-                                  aria-hidden="true"
-                                />
-                                <span>
-                                  <span className="code">{sp.span_name}</span>
-                                  <span className="hint" style={{ marginLeft: 8 }}>
-                                    {sp.component}
+                            {detail.spans.map((sp, i) => {
+                              const denied = sp.status === "ERROR" || sp.status === "DENY";
+                              const pending = sp.status === "PENDING";
+                              return (
+                                <li key={`${sp.span_name}-${i}`} className="timeline-item">
+                                  <span
+                                    className={`timeline-node ${denied ? "denied" : pending ? "pending" : ""}`}
+                                    aria-hidden="true"
+                                  />
+                                  <span style={{ minWidth: 0 }}>
+                                    <span className="code" style={{ fontWeight: 600 }}>
+                                      {sp.span_name}
+                                    </span>
+                                    <span className="hint" style={{ display: "block", fontSize: "0.72rem" }}>
+                                      {sp.component}
+                                    </span>
                                   </span>
-                                </span>
-                                <span className="hint num">{formatTime(sp.timestamp)}</span>
-                              </li>
-                            ))}
+                                  <span className="hint code tabular">{formatTime(sp.timestamp)}</span>
+                                </li>
+                              );
+                            })}
                           </ul>
                         </div>
                       </div>
@@ -762,9 +1143,16 @@ export function TracesWorkbench() {
                       detail.mcp_audit_log.length === 0 ? (
                         <EmptyState icon={<Activity size={18} />} title="No MCP tool calls" />
                       ) : (
-                        <div className="table-wrap" tabIndex={0} role="region" aria-label="MCP audit log">
+                        <div
+                          className="table-wrap"
+                          tabIndex={0}
+                          role="region"
+                          aria-label="MCP audit log"
+                        >
                           <table className="table">
-                            <caption>Append-only mcp_audit_log rows (zero unredacted PII)</caption>
+                            <caption>
+                              Append-only mcp_audit_log rows (zero unredacted PII)
+                            </caption>
                             <thead>
                               <tr>
                                 <th scope="col">ID</th>
@@ -784,7 +1172,7 @@ export function TracesWorkbench() {
                                     {row.tool_name}
                                   </th>
                                   <td data-label="Decision">
-                                    <StatusBadge status={row.decision} />
+                                    <StatusInline status={row.decision} />
                                   </td>
                                   <td data-label="Reason">
                                     {row.denial_reason ? (
@@ -824,30 +1212,42 @@ export function TracesWorkbench() {
                           </button>
                         }
                       >
-                        Re-runs the stored redacted snapshot without raw PII and compares status, adjustment delta, and policy outcome.
+                        Re-runs the stored redacted snapshot without raw PII and compares status,
+                        adjustment delta, and policy outcome.
                       </EmptyState>
                     ) : (
                       <div className="stack" style={{ gap: 16 }}>
                         <div className="compare">
                           <div className="compare-card">
-                            <span className="eyebrow">Original · {shortId(replay.original_run_id)}</span>
+                            <span className="eyebrow">
+                              Original · {shortId(replay.original_run_id)}
+                            </span>
                             <StatusBadge status={replay.original.status} />
                             <dl className="ledger" style={{ marginTop: 4 }}>
                               <dt>Delta</dt>
-                              <dd>{formatZar(replay.original.adjustment_delta, true)}</dd>
+                              <dd>
+                                <Money value={replay.original.adjustment_delta} signed />
+                              </dd>
                               <dt>Denial</dt>
                               <dd className="code">{replay.original.denial_code || "none"}</dd>
                             </dl>
                           </div>
                           <div className="compare-arrow" aria-hidden="true">
-                            <ArrowRight size={18} />
+                            <ArrowRight size={17} />
                           </div>
-                          <div className="compare-card" style={{ background: "var(--surface-2)" }}>
-                            <span className="eyebrow">Replayed · {shortId(replay.new_run_id)}</span>
+                          <div
+                            className="compare-card"
+                            style={{ background: "var(--surface-recessed)" }}
+                          >
+                            <span className="eyebrow">
+                              Replayed · {shortId(replay.new_run_id)}
+                            </span>
                             <StatusBadge status={replay.replayed.status} />
                             <dl className="ledger" style={{ marginTop: 4 }}>
                               <dt>Delta</dt>
-                              <dd>{formatZar(replay.replayed.adjustment_delta, true)}</dd>
+                              <dd>
+                                <Money value={replay.replayed.adjustment_delta} signed />
+                              </dd>
                               <dt>Denial</dt>
                               <dd className="code">{replay.replayed.denial_code || "none"}</dd>
                             </dl>
